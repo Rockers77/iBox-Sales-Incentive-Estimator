@@ -3,6 +3,7 @@
  * Kategori, Tipe Penjualan, Daftar Staff (dengan foto), & Backup/Reset.
  */
 
+import { isCloudSyncConfigured, readCloudCredentials } from '../cloud-sync.js';
 import { sortTiers } from '../engine.js';
 import {
   escapeHtml,
@@ -14,10 +15,12 @@ import {
 } from '../formatters.js';
 import { renderAvatarHtml } from './team.js';
 
-export function renderSettingsView({ estimate, config, uiState, sheetMeta, availableMonths, monthConfigsMap }) {
+export function renderSettingsView({ estimate, config, uiState, sheetMeta, availableMonths, monthConfigsMap, cloudState }) {
   const activeTab = uiState.settingsTab || 'target';
   const tiers = sortTiers(config.tiers || []);
   const { validation } = estimate;
+  const cloudStatus = isCloudSyncConfigured(cloudState);
+  const cloudCreds = readCloudCredentials();
 
   const tabsHtml = `
     <div class="segmented" style="flex-wrap:wrap;">
@@ -25,6 +28,7 @@ export function renderSettingsView({ estimate, config, uiState, sheetMeta, avail
       <button class="segmented-btn ${activeTab === 'tiers' ? 'active' : ''}" data-action="set-settings-tab" data-tab="tiers">Tier Bolttech Toko</button>
       <button class="segmented-btn ${activeTab === 'taxonomy' ? 'active' : ''}" data-action="set-settings-tab" data-tab="taxonomy">Kategori &amp; Tipe Penjualan</button>
       <button class="segmented-btn ${activeTab === 'team' ? 'active' : ''}" data-action="set-settings-tab" data-tab="team">Anggota Staff</button>
+      <button class="segmented-btn ${activeTab === 'cloud' ? 'active' : ''}" data-action="set-settings-tab" data-tab="cloud">Sinkronisasi Cloud</button>
       <button class="segmented-btn ${activeTab === 'backup' ? 'active' : ''}" data-action="set-settings-tab" data-tab="backup">Backup &amp; Reset</button>
     </div>
   `;
@@ -325,6 +329,72 @@ export function renderSettingsView({ estimate, config, uiState, sheetMeta, avail
             </thead>
             <tbody>${staffRows}</tbody>
           </table>
+        </div>
+      </div>
+    `;
+  } else if (activeTab === 'cloud') {
+    const statusBadge = cloudStatus.connected
+      ? `<span class="badge badge-success">Aktif (${cloudStatus.mode === 'apps-script' ? 'Google Apps Script Live' : 'GitHub Direct Sync'})</span>`
+      : '<span class="badge badge-warning">Belum Aktif (Perubahan Foto Hanya Lokal di Browser Ini)</span>';
+
+    tabContent = `
+      <div class="stack-lg">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Sinkronisasi Lintas Perangkat (Laptop ↔ HP ↔ Browser Lain)</h2>
+              <p class="card-subtitle">
+                Karena GitHub Pages bersifat statis, foto yang diubah tanpa Cloud Sync hanya tersimpan di browser perangkat saat itu. Aktifkan salah satu metode di bawah agar <strong>Ubah Foto</strong> &amp; <strong>Pengaturan</strong> otomatis tampil sama di HP dan semua browser.
+              </p>
+            </div>
+            ${statusBadge}
+          </div>
+
+          <div class="grid-2" style="margin-top:8px;">
+            <div class="preview-box" style="gap:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <strong style="font-size:14px;">Opsi 1 (Rekomendasi · Instan) — Google Apps Script</strong>
+                <span class="badge badge-accent">Drive Foto Staff</span>
+              </div>
+              <p style="margin:0;font-size:12.5px;color:var(--text-secondary);">
+                Unggah foto langsung ke folder Google Drive <strong>Foto Staff</strong> &amp; tab <strong>Staff</strong> di <em>Dashboard 2</em>. Langsung tampil di HP tanpa menunggu rebuild!
+              </p>
+              <div class="field">
+                <label for="cloud-gas-url">Web App URL Google Apps Script (<code>gas/CloudSync.gs</code>)</label>
+                <input id="cloud-gas-url" class="input input-sm" placeholder="https://script.google.com/macros/s/.../exec" value="${escapeHtml(cloudCreds.appsScriptUrl || cloudState?.appsScriptUrl || '')}" />
+              </div>
+              <div style="font-size:11.5px;color:var(--text-tertiary);line-height:1.45;">
+                Cara pasang sekali saja: buka <em>Dashboard 2</em> → <strong>Extensions → Apps Script</strong> → tempel file <code>gas/CloudSync.gs</code> dari repo GitHub → <strong>Deploy → Web app (Execute as: Me, Access: Anyone)</strong> → tempel URL-nya di sini.
+              </div>
+            </div>
+
+            <div class="preview-box" style="gap:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <strong style="font-size:14px;">Opsi 2 (Tanpa Deploy Script) — GitHub Direct Sync</strong>
+                <span class="badge badge-neutral">Repo GitHub</span>
+              </div>
+              <p style="margin:0;font-size:12.5px;color:var(--text-secondary);">
+                Foto yang diubah langsung di-commit ke <code>assets/staff/</code> &amp; <code>data/cloud-state.json</code> pada repository GitHub Anda, lalu GitHub Pages otomatis memuatnya di semua HP &amp; browser.
+              </p>
+              <div class="field">
+                <label for="cloud-gh-token">GitHub Personal Access Token (<code>Contents: Read &amp; Write</code>)</label>
+                <input id="cloud-gh-token" type="password" class="input input-sm" placeholder="github_pat_..." value="${escapeHtml(cloudCreds.githubToken)}" />
+              </div>
+              <div style="font-size:11.5px;color:var(--text-tertiary);line-height:1.45;">
+                Token hanya disimpan di browser admin ini (tidak pernah dipublikasikan ke repo). Setelah disimpan, klik tombol di bawah untuk mempublikasikan foto lokal Anda ke HP sekarang juga.
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;flex-wrap:wrap;">
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" data-action="save-cloud-credentials">Simpan Koneksi Cloud</button>
+              <button class="btn btn-secondary btn-sm" data-action="publish-all-to-cloud" ${!cloudStatus.connected ? 'disabled' : ''}>Publikasikan Foto &amp; Config ke Cloud Sekarang</button>
+            </div>
+            <span class="cell-sub">
+              ${cloudState?.updatedAt ? `Sinkronisasi cloud terakhir: ${escapeHtml(formatDateTimeID(cloudState.updatedAt))}` : 'Belum ada data tersinkron di cloud.'}
+            </span>
+          </div>
         </div>
       </div>
     `;

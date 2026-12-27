@@ -161,23 +161,28 @@ test('Real Dashboard 2 sheets.json resolves 5 staff photos, Bolttech target, and
     monthKey: '2026-12',
     transactions: bundle.transactions,
     config,
+    latestDataMonth: '2026-12',
+    cloudPhotosMap: { 'romin': 'assets/staff/romin.jpg?v=999' },
     customPhotosMap: { 'ayu andira': 'data:image/jpeg;base64,CUSTOM_TEST' }
   });
 
   assert.equal(est.validation.valid, true);
   assert.equal(est.summary.unconfiguredTxCount, 0);
+  assert.equal(est.summary.daysElapsed, 26);
+  assert.equal(est.summary.remainingDays, 5);
   assert.equal(est.summary.coreUnits.iPhone, 226);
   assert.equal(est.summary.coreUnits.iPad, 24);
   assert.equal(est.summary.coreUnits.MacBook, 16);
   assert.equal(est.summary.totalCoreDeviceUnits, 266);
-  // AR Bolttech = 92 Bolttech / 266 Core Devices * 100% = ~34.586%
   assert.ok(Math.abs(est.summary.arBolttechPct - (92 / 266) * 100) < 1e-6);
   assert.ok(est.summary.bolttechEstimateClosing > est.summary.bolttechStoreSales);
   assert.equal(est.summary.activeBolttechRate, 1);
   assert.equal(est.storeInsights.length, 3);
 
   const ayu = est.teamSummary.find((m) => m.staffName === 'Ayu Andira');
+  const romin = est.teamSummary.find((m) => m.staffName === 'Romin');
   assert.equal(ayu.photoUrl, 'data:image/jpeg;base64,CUSTOM_TEST');
+  assert.equal(romin.photoUrl, 'assets/staff/romin.jpg?v=999');
   assert.equal(ayu.hasCustomPhoto, true);
   assert.ok(ayu.arBolttechPct > 0);
   assert.ok(ayu.dailySummary.activeDays > 0);

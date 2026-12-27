@@ -6,7 +6,8 @@
 import { createDefaultMonthConfig } from './default-config.js';
 import { resolveStaffPhotoUrl } from './sheets-adapter.js';
 
-const STORAGE_KEY = 'ibox_sales_incentive_estimator_v2';
+const STORAGE_KEY = 'ibox_sales_incentive_estimator_v3';
+const LEGACY_V2_KEY = 'ibox_sales_incentive_estimator_v2';
 
 function createEmptyStore() {
   return {
@@ -21,15 +22,27 @@ function createEmptyStore() {
 function readRoot() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createEmptyStore();
-    const parsed = JSON.parse(raw);
-    return {
-      monthConfigs: parsed.monthConfigs || {},
-      manualTransactions: parsed.manualTransactions || {},
-      syncedOverrides: parsed.syncedOverrides || {},
-      staffPhotos: parsed.staffPhotos || {},
-      cachedSheetsMeta: parsed.cachedSheetsMeta || null
-    };
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        monthConfigs: parsed.monthConfigs || {},
+        manualTransactions: parsed.manualTransactions || {},
+        syncedOverrides: parsed.syncedOverrides || {},
+        staffPhotos: parsed.staffPhotos || {},
+        cachedSheetsMeta: parsed.cachedSheetsMeta || null
+      };
+    }
+    // Cleanly migrate only custom uploaded staff photos from v2 so stale configs
+    // from older deployments cannot cause cross-browser insight discrepancies.
+    const legacyRaw = localStorage.getItem(LEGACY_V2_KEY);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw);
+      const fresh = createEmptyStore();
+      fresh.staffPhotos = legacy.staffPhotos || {};
+      writeRoot(fresh);
+      return fresh;
+    }
+    return createEmptyStore();
   } catch {
     return createEmptyStore();
   }

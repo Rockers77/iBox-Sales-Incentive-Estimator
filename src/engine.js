@@ -18,7 +18,6 @@ import {
   formatNumber,
   formatPercent,
   formatRatePercent,
-  getCurrentMonthKey,
   getDaysInMonth
 } from './formatters.js';
 import { resolveStaffPhotoUrl } from './sheets-adapter.js';
@@ -178,19 +177,22 @@ export function getTransactionSalesAmount(tx, salesValueBasis = 'Gross') {
   return Number(tx.grossAmount ?? tx.srpAmount ?? 0) || 0;
 }
 
-function computeDaysElapsed(monthKey, validRows, daysInMonth) {
-  const currentMonth = getCurrentMonthKey();
-  if (monthKey < currentMonth) return daysInMonth;
+/**
+ * Deterministically computes elapsed days in `monthKey` solely from dataset dates
+ * (never from the browser's local system clock or timezone), ensuring identical
+ * Estimate Closing & Insights across every phone, laptop, and browser.
+ */
+function computeDaysElapsed(monthKey, validRows, daysInMonth, latestDataMonth = null) {
+  if (latestDataMonth && monthKey < latestDataMonth) {
+    return daysInMonth;
+  }
   let maxTxDay = 0;
   for (const r of validRows) {
     const d = Number(String(r.date || '').slice(8, 10));
     if (d > maxTxDay) maxTxDay = d;
   }
-  if (monthKey === currentMonth) {
-    const todayDay = new Date().getDate();
-    return Math.min(daysInMonth, Math.max(1, maxTxDay || todayDay));
-  }
-  return Math.max(1, maxTxDay || 1);
+  if (maxTxDay <= 0) return daysInMonth;
+  return Math.min(daysInMonth, maxTxDay);
 }
 
 /**
@@ -200,8 +202,10 @@ function buildStaffInsights(member, summary, remainingDays) {
   const firstName = member.staffName.split(' ')[0];
   const insights = [];
 
-  // 1. Apresiasi Kekuatan Utama (Strengths & Momentum)
-  const sortedProds = [...member.byProduct].sort((a, b) => b.estimatedIncentive - a.estimatedIncentive);
+  // 1. Apresiasi Kekuatan Utama (deterministic tie-breaker by category name)
+  const sortedProds = [...member.byProduct].sort(
+    (a, b) => (b.estimatedIncentive - a.estimatedIncentive) || a.category.localeCompare(b.category)
+  );
   const topProd = sortedProds[0];
   if (member.arBolttechPct >= 40) {
     insights.push({
@@ -301,8 +305,10 @@ function buildStoreInsights(summary, teamSummary) {
     });
   }
 
-  // 2. Store AR Bolttech Insight
-  const topArStaff = [...teamSummary].filter((m) => m.coreDeviceUnits >= 5).sort((a, b) => b.arBolttechPct - a.arBolttechPct)[0];
+  // 2. Store AR Bolttech Insight (deterministic tie-breaker by staffName)
+  const topArStaff = [...teamSummary]
+    .filter((m) => m.coreDeviceUnits >= 5)
+    .sort((a, b) => (b.arBolttechPct - a.arBolttechPct) || (b.bolttechUnits - a.bolttechUnits) || a.staffName.localeCompare(b.staffName))[0];
   const unattachedStore = Math.max(0, totalCoreDeviceUnits - bolttechStoreUnits);
   insights.push({
     tag: 'Attach Rate (AR) Bolttech',
@@ -333,7 +339,9 @@ export function calculateMonthEstimate({
   transactions = [],
   config,
   simulatedBolttechPct = null,
-  customPhotosMap = {}
+  customPhotosMap = {},
+  cloudPhotosMap = {},
+  latestDataMonth = null
 }) {
   const validation = validateConfig(config);
   const salesValueBasis = config?.salesValueBasis || 'Gross';
@@ -384,9 +392,9 @@ export function calculateMonthEstimate({
     }
   }
 
-  // 3. Calendar Progress (Days Elapsed vs Days In Month for Run-Rate Estimate)
+  // 3. Calendar Progress (100% deterministic from dataset dates — never browser clock!)
   const daysInMonth = getDaysInMonth(monthKey);
-  const daysElapsed = computeDaysElapsed(monthKey, validRows, daysInMonth);
+  const daysElapsed = computeDaysElapsed(monthKey, validRows, daysInMonth, latestDataMonth);
   const remainingDays = Math.max(0, daysInMonth - daysElapsed);
   const runRateFactor = daysElapsed > 0 ? daysInMonth / daysElapsed : 1;
 
@@ -580,6 +588,7 @@ export function calculateMonthEstimate({
   function resolveMemberPhoto(name, rawUrl) {
     const key = String(name || '').trim().toLowerCase();
     if (customPhotosMap && customPhotosMap[key]) return customPhotosMap[key];
+    if (cloudPhotosMap && cloudPhotosMap[key]) return cloudPhotosMap[key];
     return resolveStaffPhotoUrl(name, rawUrl);
   }
 
@@ -851,7 +860,7 @@ export function calculateMonthEstimate({
       builtMember.insights = buildStaffInsights(builtMember, summaryObj, remainingDays);
       return builtMember;
     })
-    .sort((a, b) => b.estimatedIncentive - a.estimatedIncentive || b.totalSales - a.totalSales);
+    .sort((a, b) => (b.estimatedIncentive - a.estimatedIncentive) || (b.totalSales - a.totalSales) || a.staffName.localeCompare(b.staffName));
 
   // 8. Category Summary
   const catMap = new Map();

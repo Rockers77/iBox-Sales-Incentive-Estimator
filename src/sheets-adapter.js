@@ -21,13 +21,31 @@ const LOCAL_STAFF_PHOTOS = {
   'widyasari solihin putri': 'assets/staff/widyasari-solihin-putri.jpg'
 };
 
+// Baseline Drive IDs already bundled into assets/staff/*.jpg; if the user updates
+// column "Foto" in Dashboard 2 Staff tab with a NEW Drive link, the new Drive photo wins.
+const BASELINE_SHEET_DRIVE_IDS = new Set([
+  '1PWeDu4mi6hMgho2O39DL1NgYO4IRp8M9',
+  '11DXQY4g9JXf9hsuXnwUVa1Nl3uLwncEA',
+  '1glOrUEX4yd2oBraH708iYP2gK0gFROrq',
+  '1KQgDnA1-s80F-2X_vMYP7a6nqkWU8SMv',
+  '14N04GjtOX5vdJ18TVsVuyWf_gPNllpbg'
+]);
+
 export function resolveStaffPhotoUrl(name, rawPhotoUrl = '') {
   const key = String(name || '').trim().toLowerCase();
-  if (LOCAL_STAFF_PHOTOS[key]) return LOCAL_STAFF_PHOTOS[key];
   const raw = String(rawPhotoUrl || '').trim();
-  if (!raw) return '';
-  const match = raw.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/) || raw.match(/[?&]id=([a-zA-Z0-9_-]+)/);
-  if (match) return `https://lh3.googleusercontent.com/d/${match[1]}=w400`;
+  const match = raw.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+    raw.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/) ||
+    raw.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+
+  if (match && !BASELINE_SHEET_DRIVE_IDS.has(match[1])) {
+    return `https://lh3.googleusercontent.com/d/${match[1]}=w600`;
+  }
+  if (raw && /^https?:\/\//i.test(raw) && !raw.includes('drive.google.com')) {
+    return raw;
+  }
+  if (LOCAL_STAFF_PHOTOS[key]) return LOCAL_STAFF_PHOTOS[key];
+  if (match) return `https://lh3.googleusercontent.com/d/${match[1]}=w600`;
   return raw;
 }
 

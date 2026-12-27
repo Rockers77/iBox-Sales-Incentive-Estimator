@@ -4,6 +4,13 @@
  * & Bolttech store-tier calculation, fullscreen staff toggle, modals, and tooltips.
  */
 
+import {
+  fetchSharedCloudState,
+  isCloudSyncConfigured,
+  saveCloudCredentials,
+  syncConfigToCloud,
+  syncStaffPhotoToCloud
+} from './cloud-sync.js';
 import { calculateMonthEstimate, matchProductRule, sortTiers } from './engine.js';
 import {
   escapeHtml,
@@ -36,6 +43,7 @@ const store = new IncentiveStore();
 
 const appState = {
   bundle: null,
+  cloudState: { staffPhotos: {}, sharedConfigs: {}, appsScriptUrl: '', updatedAt: null },
   selectedMonth: getCurrentMonthKey(),
   view: 'dashboard', // 'dashboard' | 'sales' | 'team' | 'products' | 'settings'
   simulatedBolttechPct: null,
@@ -169,12 +177,16 @@ function render() {
   }
 
   const combinedTx = store.getCombinedTransactions(appState.selectedMonth, appState.bundle.transactions);
+  const avail = appState.bundle.availableMonths || [];
+  const latestDataMonth = avail.length ? avail[avail.length - 1] : appState.selectedMonth;
   const estimate = calculateMonthEstimate({
     monthKey: appState.selectedMonth,
     transactions: combinedTx,
     config,
     simulatedBolttechPct: appState.simulatedBolttechPct,
-    customPhotosMap: store.getCustomPhotosMap()
+    customPhotosMap: store.getCustomPhotosMap(),
+    cloudPhotosMap: appState.cloudState?.staffPhotos || {},
+    latestDataMonth
   });
   appState.lastEstimate = estimate;
 
@@ -214,7 +226,8 @@ function render() {
       uiState: appState.uiState,
       sheetMeta,
       availableMonths,
-      monthConfigsMap: store.state.monthConfigs
+      monthConfigsMap: store.state.monthConfigs,
+      cloudState: appState.cloudState
     });
   }
 }
@@ -791,11 +804,31 @@ async function handleImportTxFile(file) {
 
 async function loadInitialData() {
   try {
-    const res = await fetch(`data/sheets.json?t=${Date.now()}`, { cache: 'no-store' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const payload = await res.json();
+    const [sheetsRes, cloud] = await Promise.all([
+      fetch(`data/sheets.json?t=${Date.now()}`, { cache: 'no-store' }),
+      fetchSharedCloudState()
+    ]);
+    if (!sheetsRes.ok) throw new Error(`HTTP ${sheetsRes.status}`);
+    const payload = await sheetsRes.json();
     appState.bundle = extractSheetBundle(payload);
-    appState.selectedMonth = getCurrentMonthKey();
+    appState.cloudState = cloud;
+
+    // Hydrate any shared cloud configs for months not yet customized locally
+    if (cloud.sharedConfigs) {
+      let changed = false;
+      for (const [mKey, sharedCfg] of Object.entries(cloud.sharedConfigs)) {
+        if (sharedCfg && !store.state.monthConfigs[mKey]) {
+          store.state.monthConfigs[mKey] = structuredClone(sharedCfg);
+          changed = true;
+        }
+      }
+      if (changed) store.save();
+    }
+
+    // Deterministic startup month: always open on the latest month available in Dashboard 2
+    // so every phone, laptop, and timezone displays the exact same initial period & insights.
+    const avail = appState.bundle.availableMonths || [];
+    appState.selectedMonth = avail.length ? avail[avail.length - 1] : getCurrentMonthKey();
     render();
   } catch (err) {
     console.error('Gagal memuat data/sheets.json:', err);
@@ -816,16 +849,24 @@ async function syncFromGoogleSheets() {
   syncDotEl.classList.add('syncing');
 
   try {
-    const livePayload = await fetchLiveFromGoogleSheets(DASHBOARD_2_SPREADSHEET_ID);
+    const [livePayload, cloud] = await Promise.all([
+      fetchLiveFromGoogleSheets(DASHBOARD_2_SPREADSHEET_ID),
+      fetchSharedCloudState()
+    ]);
     appState.bundle = extractSheetBundle(livePayload);
-    showToast(`Berhasil sinkronisasi live dari Google Sheets Dashboard 2 (${formatNumber(appState.bundle.transactions.length)} baris).`);
+    appState.cloudState = cloud;
+    showToast(`Berhasil sinkronisasi live dari Dashboard 2 (${formatNumber(appState.bundle.transactions.length)} baris).`);
   } catch {
     try {
-      const res = await fetch(`data/sheets.json?t=${Date.now()}`, { cache: 'no-store' });
+      const [res, cloud] = await Promise.all([
+        fetch(`data/sheets.json?t=${Date.now()}`, { cache: 'no-store' }),
+        fetchSharedCloudState()
+      ]);
       if (!res.ok) throw new Error('Snapshot tidak tersedia');
       const snap = await res.json();
       appState.bundle = extractSheetBundle(snap);
-      showToast('Data diperbarui dari snapshot terbaru Dashboard 2.');
+      appState.cloudState = cloud;
+      showToast('Data diperbarui dari snapshot terbaru Dashboard 2 & Cloud State.');
     } catch (err2) {
       showToast(`Sinkronisasi gagal: ${err2.message}`, { error: true });
     }
@@ -1196,6 +1237,62 @@ document.addEventListener('click', (e) => {
         render();
       }
       break;
+    case 'open-cloud-settings':
+      closeModal();
+      appState.view = 'settings';
+      appState.uiState.settingsTab = 'cloud';
+      appState.uiState.staffFullscreen = false;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      render();
+      break;
+    case 'save-cloud-credentials': {
+      const gasUrl = document.getElementById('cloud-gas-url')?.value || '';
+      const ghToken = document.getElementById('cloud-gh-token')?.value || '';
+      saveCloudCredentials({ appsScriptUrl: gasUrl, githubToken: ghToken });
+      showToast('Koneksi Sinkronisasi Cloud tersimpan. Memuat status terbaru…');
+      fetchSharedCloudState().then((cloud) => {
+        appState.cloudState = cloud;
+        render();
+      });
+      break;
+    }
+    case 'publish-all-to-cloud': {
+      const status = isCloudSyncConfigured(appState.cloudState);
+      if (!status.connected) {
+        showToast('Simpan URL Apps Script atau GitHub Token terlebih dahulu.', { error: true });
+        break;
+      }
+      (async () => {
+        try {
+          showToast('Mempublikasikan foto & pengaturan ke Cloud…');
+          const localPhotos = store.getCustomPhotosMap();
+          for (const [k, dataUrl] of Object.entries(localPhotos)) {
+            const member = appState.lastEstimate?.teamSummary.find((m) => m.staffName.toLowerCase() === k);
+            const displayName = member ? member.staffName : k;
+            const res = await syncStaffPhotoToCloud({
+              staffName: displayName,
+              dataUrl,
+              currentCloudState: appState.cloudState
+            });
+            if (res.synced) {
+              if (res.nextCloudState) appState.cloudState = res.nextCloudState;
+              else appState.cloudState.staffPhotos[k] = res.url;
+            }
+          }
+          const cfgRes = await syncConfigToCloud({
+            monthKey: appState.selectedMonth,
+            config: getActiveConfig(),
+            currentCloudState: appState.cloudState
+          });
+          if (cfgRes.nextCloudState) appState.cloudState = cfgRes.nextCloudState;
+          showToast('Berhasil dipublikasikan ke Cloud! Foto & konfigurasi kini sinkron di HP dan semua browser.');
+          render();
+        } catch (err) {
+          showToast(`Gagal publikasi ke Cloud: ${err.message}`, { error: true });
+        }
+      })();
+      break;
+    }
     case 'reset-all-local':
       if (confirm('Hapus seluruh konfigurasi tersimpan, override, dan transaksi manual di browser ini?')) {
         store.clearAllLocalOverrides();
@@ -1387,8 +1484,52 @@ staffPhotoInput.addEventListener('change', async (e) => {
     const dataUrl = await resizeImageFileToDataUrl(file, 480);
     const saved = store.setCustomPhoto(staffName, dataUrl);
     if (!saved) throw new Error('Penyimpanan browser penuh.');
-    showToast(`Foto profil ${staffName} berhasil diperbarui.`);
     render();
+
+    const cloudStatus = isCloudSyncConfigured(appState.cloudState);
+    if (cloudStatus.connected) {
+      showToast(`Mengunggah foto ${staffName} ke Cloud agar tampil di HP…`);
+      const res = await syncStaffPhotoToCloud({
+        staffName,
+        dataUrl,
+        currentCloudState: appState.cloudState
+      });
+      if (res.synced) {
+        const key = staffName.trim().toLowerCase();
+        if (res.nextCloudState) {
+          appState.cloudState = res.nextCloudState;
+        } else {
+          appState.cloudState.staffPhotos[key] = res.url;
+        }
+        store.clearCustomPhoto(staffName);
+        showToast(
+          res.mode === 'apps-script'
+            ? `Foto ${staffName} tersimpan ke Google Drive & langsung sinkron di HP!`
+            : `Foto ${staffName} berhasil di-push ke GitHub! Tunggu ~30 detik lalu refresh di HP.`
+        );
+        render();
+      }
+    } else {
+      openModal(`
+        <div class="modal-header">
+          <h2 class="modal-title">Foto Tersimpan di Browser Ini</h2>
+          <button class="modal-close" data-action="close-modal" aria-label="Tutup">×</button>
+        </div>
+        <div class="modal-body">
+          <p style="margin:0;color:var(--text-secondary);">
+            Foto baru untuk <strong>${escapeHtml(staffName)}</strong> sudah tampil di perangkat ini. Namun karena GitHub Pages bersifat statis, foto ini belum otomatis muncul di <strong>HP atau browser lain</strong> sebelum <strong>Sinkronisasi Cloud</strong> diaktifkan.
+          </p>
+          <div class="preview-box" style="font-size:12.5px;color:var(--text-secondary);">
+            <strong>Cara agar langsung sinkron ke HP &amp; semua browser:</strong>
+            <div style="margin-top:4px;">Aktifkan <strong>Google Apps Script</strong> (unggah langsung ke folder Drive <em>Foto Staff</em>) atau <strong>GitHub Direct Sync</strong> di menu <em>Pengaturan → Sinkronisasi Cloud</em>.</div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" data-action="close-modal">Nanti Saja</button>
+          <button class="btn btn-primary" data-action="open-cloud-settings">Aktifkan Sync ke HP →</button>
+        </div>
+      `);
+    }
   } catch (err) {
     showToast(`Gagal mengubah foto: ${err.message}`, { error: true });
   } finally {
