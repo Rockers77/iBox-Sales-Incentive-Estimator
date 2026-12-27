@@ -10,151 +10,150 @@ import { extractSheetBundle } from '../src/sheets-adapter.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-test('Store tier switching recalculates ALL valid transactions in the active month', () => {
+test('Core per-unit rates (iPhone 8rb, iPad 8rb, MacBook 25rb) and Aksesoris 1% revenue calculate accurately per staff', () => {
   const config = createDefaultMonthConfig({
     monthKey: '2026-12',
-    storeTarget: 100_000_000,
+    storeTarget: 1_000_000_000,
+    bolttechTarget: 100_000_000,
     teamMembers: [{ id: 's1', name: 'Ayu Andira', position: 'Senior ERO', active: true }]
   });
 
-  // Set clear known rates for iPhone Reguler across tiers
-  const iphone = config.products.find((p) => p.id === 'prod_iphone');
-  iphone.rates.reguler = {
-    tier_1: 0.5, // < 80%
-    tier_2: 1.0, // 80 - 89.99%
-    tier_3: 1.5, // 90 - 99.99%
-    tier_4: 2.0, // 100 - 109.99%
-    tier_5: 2.5  // >= 110%
-  };
-
-  // Scenario A: 50M / 100M = 50% -> tier_1 (0.5%) -> 250,000
-  const tx1 = {
-    id: 'tx_1',
-    date: '2026-12-05',
-    staffName: 'Ayu Andira',
-    productName: 'iPhone 16 Pro',
-    category: 'iPhone',
-    productId: 'prod_iphone',
-    salesTypeId: 'reguler',
-    quantity: 2,
-    amount: 50_000_000,
-    status: 'valid'
-  };
-
-  const resA = calculateMonthEstimate({ monthKey: '2026-12', transactions: [tx1], config });
-  assert.equal(resA.summary.achievementPct, 50);
-  assert.equal(resA.summary.activeTier.id, 'tier_1');
-  assert.equal(resA.summary.totalEstimatedIncentive, 250_000);
-
-  // Scenario B: Adding another 55M pushes store to 105M / 100M = 105% -> tier_4 (2.0%)
-  // BOTH tx1 and tx2 must use tier_4 (2.0%) -> 105M * 2% = 2,100,000
-  const tx2 = {
-    ...tx1,
-    id: 'tx_2',
-    date: '2026-12-20',
-    amount: 55_000_000
-  };
-  const resB = calculateMonthEstimate({ monthKey: '2026-12', transactions: [tx1, tx2], config });
-  assert.equal(resB.summary.achievementPct, 105);
-  assert.equal(resB.summary.activeTier.id, 'tier_4');
-  assert.equal(resB.summary.totalEstimatedIncentive, 2_100_000);
-  assert.equal(resB.transactions[0].trace.appliedRate, 2.0);
-  assert.equal(resB.transactions[1].trace.appliedRate, 2.0);
-});
-
-test('Same product supports different rates per sales type and both revenue & unit bases', () => {
-  const config = createDefaultMonthConfig({
-    monthKey: '2026-12',
-    storeTarget: 100_000_000,
-    teamMembers: [{ id: 's1', name: 'Romin', position: 'Senior ERO', active: true }]
-  });
-
-  const iphone = config.products.find((p) => p.id === 'prod_iphone');
-  iphone.rates.reguler.tier_4 = 1.0;
-  iphone.rates.financing.tier_4 = 1.5;
-
-  const boltech = config.products.find((p) => p.id === 'prod_boltech');
-  boltech.basis = 'unit';
-  boltech.rates.reguler.tier_4 = 30_000;
-
   const txs = [
-    {
-      id: 't1', date: '2026-12-02', staffName: 'Romin', productName: 'iPhone 16',
-      category: 'iPhone', productId: 'prod_iphone', salesTypeId: 'reguler',
-      quantity: 2, amount: 50_000_000, status: 'valid'
-    },
-    {
-      id: 't2', date: '2026-12-03', staffName: 'Romin', productName: 'iPhone 16',
-      category: 'iPhone', productId: 'prod_iphone', salesTypeId: 'financing',
-      quantity: 2, amount: 50_000_000, status: 'valid'
-    },
-    {
-      id: 't3', date: '2026-12-04', staffName: 'Romin', productName: 'Tecprotec 12M',
-      category: 'Boltech / Insurance', productId: 'prod_boltech', salesTypeId: 'reguler',
-      quantity: 3, amount: 3_000_000, status: 'valid'
-    }
+    { id: 't1', date: '2026-12-02', staffName: 'Ayu Andira', productName: 'iPhone 16 Pro', category: 'iPhone', salesTypeId: 'reguler', quantity: 3, amount: 60_000_000, status: 'valid' },
+    { id: 't2', date: '2026-12-03', staffName: 'Ayu Andira', productName: 'iPad Air M2', category: 'iPad', salesTypeId: 'reguler', quantity: 2, amount: 20_000_000, status: 'valid' },
+    { id: 't3', date: '2026-12-04', staffName: 'Ayu Andira', productName: 'MacBook Air M3', category: 'MacBook', salesTypeId: 'reguler', quantity: 2, amount: 36_000_000, status: 'valid' },
+    { id: 't4', date: '2026-12-05', staffName: 'Ayu Andira', productName: 'Apple Watch Series 10', category: 'Aksesoris', salesTypeId: 'reguler', quantity: 1, amount: 7_000_000, status: 'valid' },
+    { id: 't5', date: '2026-12-05', staffName: 'Ayu Andira', productName: 'Adapter 20W', category: 'Aksesoris', salesTypeId: 'reguler', quantity: 2, amount: 1_000_000, status: 'valid' },
+    // Operator product must be excluded (Rp 0)
+    { id: 't6', date: '2026-12-06', staffName: 'Ayu Andira', productName: 'Telkomsel Halo', category: 'Lainnya (Non-Insentif)', salesTypeId: 'reguler', quantity: 1, amount: 500_000, status: 'valid' }
   ];
 
-  // Store total = 103M -> 103% -> tier_4
-  // Expected: 50M*1% (500k) + 50M*1.5% (750k) + 3 units * 30k (90k) = 1,340,000
-  const res = calculateMonthEstimate({ monthKey: '2026-12', transactions: txs, config });
-  assert.equal(res.summary.activeTier.id, 'tier_4');
-  assert.equal(res.summary.totalEstimatedIncentive, 1_340_000);
+  const est = calculateMonthEstimate({ monthKey: '2026-12', transactions: txs, config });
+  const ayu = est.teamSummary.find((m) => m.staffName === 'Ayu Andira');
+
+  // iPhone: 3 * 8,000 = 24,000
+  // iPad: 2 * 8,000 = 16,000
+  // MacBook: 2 * 25,000 = 50,000 -> Core total = 90,000
+  // Aksesoris (incl Watch): (7,000,000 + 1,000,000) * 1% = 80,000
+  // Operator: 0
+  // Total Ayu = 170,000
+  assert.equal(ayu.coreIncentive, 90_000);
+  assert.equal(ayu.aksesorisIncentive, 80_000);
+  assert.equal(ayu.bolttechIncentive, 0);
+  assert.equal(ayu.estimatedIncentive, 170_000);
+  assert.equal(est.summary.nonEligibleTransactionCount, 1);
+});
+
+test('Bolttech uses Store Bolttech Achievement % tiers (1%, 3%, 5% at 112%, 8% at >=115%) for every staff', () => {
+  const config = createDefaultMonthConfig({
+    monthKey: '2026-12',
+    storeTarget: 1_000_000_000,
+    bolttechTarget: 100_000_000,
+    teamMembers: [
+      { id: 's1', name: 'Ayu Andira', position: 'Senior ERO', active: true },
+      { id: 's2', name: 'Romin', position: 'Senior ERO', active: true }
+    ]
+  });
+
+  // Case 1: Store Bolttech = 80M / 100M = 80% -> 0–89.9% => 1%
+  const res1 = calculateMonthEstimate({
+    monthKey: '2026-12',
+    transactions: [
+      { id: 'b1', date: '2026-12-01', staffName: 'Ayu Andira', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: 10, amount: 50_000_000, status: 'valid' },
+      { id: 'b2', date: '2026-12-02', staffName: 'Romin', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: 6, amount: 30_000_000, status: 'valid' }
+    ],
+    config
+  });
+  assert.equal(res1.summary.bolttechAchievementPct, 80);
+  assert.equal(res1.summary.activeBolttechRate, 1);
+  assert.equal(res1.teamSummary.find((m) => m.staffName === 'Ayu Andira').bolttechIncentive, 500_000);
+  assert.equal(res1.teamSummary.find((m) => m.staffName === 'Romin').bolttechIncentive, 300_000);
+
+  // Case 2: Store Bolttech = 95M / 100M = 95% -> 90–99.9% => 3%
+  const res2 = calculateMonthEstimate({
+    monthKey: '2026-12',
+    transactions: [
+      { id: 'b1', date: '2026-12-01', staffName: 'Ayu Andira', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: 10, amount: 95_000_000, status: 'valid' }
+    ],
+    config
+  });
+  assert.equal(res2.summary.activeBolttechRate, 3);
+  assert.equal(res2.teamSummary.find((m) => m.staffName === 'Ayu Andira').bolttechIncentive, 2_850_000);
+
+  // Case 3 (Exact user example): Store Bolttech = 112M / 100M = 112% -> 100–114.9% => 5%
+  const res3 = calculateMonthEstimate({
+    monthKey: '2026-12',
+    transactions: [
+      { id: 'b1', date: '2026-12-01', staffName: 'Ayu Andira', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: 10, amount: 62_000_000, status: 'valid' },
+      { id: 'b2', date: '2026-12-02', staffName: 'Romin', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: 10, amount: 50_000_000, status: 'valid' }
+    ],
+    config
+  });
+  assert.ok(Math.abs(res3.summary.bolttechAchievementPct - 112) < 1e-9);
+  assert.equal(res3.summary.activeBolttechRate, 5);
+  assert.equal(res3.teamSummary.find((m) => m.staffName === 'Ayu Andira').bolttechIncentive, 3_100_000);
+  assert.equal(res3.teamSummary.find((m) => m.staffName === 'Romin').bolttechIncentive, 2_500_000);
+
+  // Case 4: Store Bolttech = 120M / 100M = 120% -> 115–999.9% => 8%
+  const res4 = calculateMonthEstimate({
+    monthKey: '2026-12',
+    transactions: [
+      { id: 'b1', date: '2026-12-01', staffName: 'Ayu Andira', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: 10, amount: 120_000_000, status: 'valid' }
+    ],
+    config
+  });
+  assert.equal(res4.summary.activeBolttechRate, 8);
+  assert.equal(res4.teamSummary.find((m) => m.staffName === 'Ayu Andira').bolttechIncentive, 9_600_000);
 });
 
 test('Month isolation, cancellation exclusion, and deduplication work strictly', () => {
-  const config = createDefaultMonthConfig({
-    monthKey: '2026-12',
-    storeTarget: 100_000_000
-  });
-  const iphone = config.products.find((p) => p.id === 'prod_iphone');
-  iphone.rates.reguler.tier_1 = 1.0;
-
+  const config = createDefaultMonthConfig({ monthKey: '2026-12' });
   const txs = [
-    // Valid December tx
-    { id: 'tx_dec', date: '2026-12-10', staffName: 'Ayu Andira', productName: 'iPhone', category: 'iPhone', productId: 'prod_iphone', salesTypeId: 'reguler', quantity: 1, amount: 20_000_000, status: 'valid' },
-    // Exact duplicate ID (must be ignored)
-    { id: 'tx_dec', date: '2026-12-10', staffName: 'Ayu Andira', productName: 'iPhone', category: 'iPhone', productId: 'prod_iphone', salesTypeId: 'reguler', quantity: 1, amount: 20_000_000, status: 'valid' },
-    // Cancelled tx (must be excluded)
-    { id: 'tx_cancel', date: '2026-12-11', staffName: 'Ayu Andira', productName: 'iPhone', category: 'iPhone', productId: 'prod_iphone', salesTypeId: 'reguler', quantity: 1, amount: 20_000_000, status: 'cancelled' },
-    // Deleted tx (must be excluded)
-    { id: 'tx_del', date: '2026-12-12', staffName: 'Ayu Andira', productName: 'iPhone', category: 'iPhone', productId: 'prod_iphone', salesTypeId: 'reguler', quantity: 1, amount: 20_000_000, status: 'valid', deleted: true },
-    // Return negative qty (must be excluded)
-    { id: 'tx_ret', date: '2026-12-13', staffName: 'Ayu Andira', productName: 'iPhone', category: 'iPhone', productId: 'prod_iphone', salesTypeId: 'reguler', quantity: -1, amount: -20_000_000, status: 'valid' },
-    // Previous month tx (must NOT affect December)
-    { id: 'tx_nov', date: '2026-11-28', staffName: 'Ayu Andira', productName: 'iPhone', category: 'iPhone', productId: 'prod_iphone', salesTypeId: 'reguler', quantity: 5, amount: 90_000_000, status: 'valid' }
+    { id: 'tx_dec', date: '2026-12-10', staffName: 'Ayu Andira', productName: 'iPhone', category: 'iPhone', salesTypeId: 'reguler', quantity: 2, amount: 30_000_000, status: 'valid' },
+    { id: 'tx_dec', date: '2026-12-10', staffName: 'Ayu Andira', productName: 'iPhone', category: 'iPhone', salesTypeId: 'reguler', quantity: 2, amount: 30_000_000, status: 'valid' },
+    { id: 'tx_cancel', date: '2026-12-11', staffName: 'Ayu Andira', productName: 'iPhone', category: 'iPhone', salesTypeId: 'reguler', quantity: 1, amount: 15_000_000, status: 'cancelled' },
+    { id: 'tx_del', date: '2026-12-12', staffName: 'Ayu Andira', productName: 'iPhone', category: 'iPhone', salesTypeId: 'reguler', quantity: 1, amount: 15_000_000, status: 'valid', deleted: true },
+    { id: 'tx_ret', date: '2026-12-13', staffName: 'Ayu Andira', productName: 'iPhone', category: 'iPhone', salesTypeId: 'reguler', quantity: -1, amount: -15_000_000, status: 'valid' },
+    { id: 'tx_nov', date: '2026-11-28', staffName: 'Ayu Andira', productName: 'iPhone', category: 'iPhone', salesTypeId: 'reguler', quantity: 5, amount: 90_000_000, status: 'valid' }
   ];
 
   const res = calculateMonthEstimate({ monthKey: '2026-12', transactions: txs, config });
   assert.equal(res.summary.validTransactionCount, 1);
   assert.equal(res.summary.excludedTransactionCount, 3);
   assert.equal(res.summary.duplicateCount, 1);
-  assert.equal(res.summary.totalSales, 20_000_000);
-  assert.equal(res.summary.totalEstimatedIncentive, 200_000);
+  assert.equal(res.teamSummary.find((m) => m.staffName === 'Ayu Andira').estimatedIncentive, 16_000);
 });
 
-test('Config validation detects invalid store target and tier gaps/overlaps', () => {
+test('Config validation detects invalid storeTarget, bolttechTarget, and tier gaps', () => {
   const config = createDefaultMonthConfig({ monthKey: '2026-12' });
   config.storeTarget = 0;
-  config.tiers[0].maxPct = 75; // creates gap with tier 2 starting at 80
+  config.bolttechTarget = 0;
+  config.tiers[0].maxPct = 85;
   const check = validateConfig(config);
   assert.equal(check.valid, false);
   assert.ok(check.errors.some((e) => e.includes('Target penjualan toko')));
+  assert.ok(check.errors.some((e) => e.includes('Target Bolttech toko')));
   assert.ok(check.errors.some((e) => e.includes('celah rentang')));
 });
 
-test('Real Dashboard 2 sheets.json parses and computes December 2026 accurately', () => {
+test('Real Dashboard 2 sheets.json resolves 5 staff photos, Bolttech target, and computes Dec 2026 accurately', () => {
   const raw = fs.readFileSync(path.join(__dirname, '..', 'data', 'sheets.json'), 'utf8');
   const bundle = extractSheetBundle(JSON.parse(raw));
 
   assert.equal(bundle.staff.length, 5);
   assert.equal(bundle.storeTarget, 10_403_947_000);
-  assert.ok(bundle.availableMonths.includes('2026-12'));
-  assert.ok(bundle.transactions.length > 5000);
+  assert.equal(bundle.bolttechTarget, 244_149_000);
+
+  for (const s of bundle.staff) {
+    assert.ok(s.photoUrl.startsWith('assets/staff/'), `Expected local photo for ${s.name}, got ${s.photoUrl}`);
+    const fullPath = path.join(__dirname, '..', s.photoUrl);
+    assert.ok(fs.existsSync(fullPath), `Photo file missing: ${fullPath}`);
+  }
 
   const config = createDefaultMonthConfig({
     monthKey: '2026-12',
     storeTarget: bundle.storeTarget,
+    bolttechTarget: bundle.bolttechTarget,
     teamMembers: bundle.staff
   });
 
@@ -165,10 +164,11 @@ test('Real Dashboard 2 sheets.json parses and computes December 2026 accurately'
   });
 
   assert.equal(est.validation.valid, true);
-  assert.ok(est.summary.validTransactionCount > 700);
-  assert.ok(est.summary.totalSales > 6_000_000_000);
-  assert.ok(est.summary.totalEstimatedIncentive > 0);
   assert.equal(est.summary.unconfiguredTxCount, 0);
-  assert.ok(est.teamSummary.length >= 5);
-  assert.equal(est.dailySeries.length, 31);
+  assert.equal(est.summary.coreUnits.iPhone, 226);
+  assert.equal(est.summary.coreUnits.iPad, 24);
+  assert.equal(est.summary.coreUnits.MacBook, 16);
+  // Dec 2026 Bolttech Gross ~190.12M / 244.15M = ~77.87% -> 1% tier
+  assert.equal(est.summary.activeBolttechRate, 1);
+  assert.ok(est.teamSummary.every((m) => m.dailySeries.length === 31 && m.byProduct.length === 5));
 });

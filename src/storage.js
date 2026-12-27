@@ -1,13 +1,20 @@
 /**
- * LocalStorage persistence layer with strict per-month config & transaction history.
- *
- * Entering a new month automatically creates an isolated configuration snapshot
- * without ever erasing or altering prior months' history.
+ * LocalStorage persistence layer (v2) with strict per-month config & transaction history.
  */
 
 import { createDefaultMonthConfig } from './default-config.js';
+import { resolveStaffPhotoUrl } from './sheets-adapter.js';
 
-const STORAGE_KEY = 'ibox_sales_incentive_estimator_v1';
+const STORAGE_KEY = 'ibox_sales_incentive_estimator_v2';
+
+function createEmptyStore() {
+  return {
+    monthConfigs: {},
+    manualTransactions: {},
+    syncedOverrides: {},
+    cachedSheetsMeta: null
+  };
+}
 
 function readRoot() {
   try {
@@ -23,15 +30,6 @@ function readRoot() {
   } catch {
     return createEmptyStore();
   }
-}
-
-function createEmptyStore() {
-  return {
-    monthConfigs: {},
-    manualTransactions: {},
-    syncedOverrides: {},
-    cachedSheetsMeta: null
-  };
 }
 
 function writeRoot(state) {
@@ -53,24 +51,31 @@ export class IncentiveStore {
     return writeRoot(this.state);
   }
 
-  /**
-   * Returns configuration for `monthKey`. If not yet saved for that month,
-   * clones from the latest previously saved month (preserving history) or
-   * builds from Dashboard 2 defaults.
-   */
-  getOrCreateMonthConfig(monthKey, { defaultStoreTarget, defaultTeamMembers }) {
+  getOrCreateMonthConfig(monthKey, { defaultStoreTarget, defaultBolttechTarget, defaultTeamMembers }) {
     if (this.state.monthConfigs[monthKey]) {
       const existing = this.state.monthConfigs[monthKey];
-      // Merge any newly added active staff from Dashboard 2 if not yet in list
-      const existingNames = new Set((existing.teamMembers || []).map((m) => m.name.toLowerCase()));
-      let addedStaff = false;
+      let dirty = false;
+      if (!existing.bolttechTarget && defaultBolttechTarget) {
+        existing.bolttechTarget = defaultBolttechTarget;
+        dirty = true;
+      }
+      // Refresh local photo paths & merge newly added active staff from Dashboard 2
+      const existingByName = new Map((existing.teamMembers || []).map((m) => [m.name.toLowerCase(), m]));
       for (const s of defaultTeamMembers || []) {
-        if (s.active && !existingNames.has(s.name.toLowerCase())) {
+        const key = s.name.toLowerCase();
+        if (!existingByName.has(key) && s.active) {
           existing.teamMembers.push(structuredClone(s));
-          addedStaff = true;
+          dirty = true;
+        } else if (existingByName.has(key)) {
+          const cur = existingByName.get(key);
+          const resolved = resolveStaffPhotoUrl(s.name, s.photoUrl);
+          if (resolved && cur.photoUrl !== resolved) {
+            cur.photoUrl = resolved;
+            dirty = true;
+          }
         }
       }
-      if (addedStaff) this.save();
+      if (dirty) this.save();
       return existing;
     }
 
@@ -85,6 +90,7 @@ export class IncentiveStore {
       cfg = createDefaultMonthConfig({
         monthKey,
         storeTarget: defaultStoreTarget,
+        bolttechTarget: defaultBolttechTarget,
         teamMembers: defaultTeamMembers
       });
     }
@@ -113,7 +119,6 @@ export class IncentiveStore {
     const out = [];
     const seen = new Set();
 
-    // 1. Synced transactions from Dashboard 2 for this month, with any local edit/delete overrides applied
     for (const tx of syncedTransactions) {
       if (String(tx.date || '').slice(0, 7) !== monthKey) continue;
       const override = this.state.syncedOverrides[tx.id];
@@ -122,7 +127,6 @@ export class IncentiveStore {
       out.push(merged);
     }
 
-    // 2. Manual / imported transactions for this month
     const manuals = this.state.manualTransactions[monthKey] || [];
     for (const tx of manuals) {
       if (seen.has(tx.id)) continue;
@@ -153,7 +157,6 @@ export class IncentiveStore {
   }
 
   updateTransaction(txId, monthKey, patch) {
-    // Check manual transactions across months (in case date changed month)
     for (const mKey of Object.keys(this.state.manualTransactions)) {
       const list = this.state.manualTransactions[mKey] || [];
       const idx = list.findIndex((t) => t.id === txId);
@@ -173,7 +176,6 @@ export class IncentiveStore {
       }
     }
 
-    // Otherwise store override for Google Sheets synced row
     const prev = this.state.syncedOverrides[txId] || {};
     this.state.syncedOverrides[txId] = { ...prev, ...patch, isEdited: true };
     this.save();
@@ -247,7 +249,7 @@ export class IncentiveStore {
 
   exportBackupJSON() {
     return JSON.stringify({
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       ...this.state
     }, null, 2);
@@ -268,10 +270,11 @@ export class IncentiveStore {
     return true;
   }
 
-  resetMonthConfig(monthKey, { defaultStoreTarget, defaultTeamMembers }) {
+  resetMonthConfig(monthKey, { defaultStoreTarget, defaultBolttechTarget, defaultTeamMembers }) {
     this.state.monthConfigs[monthKey] = createDefaultMonthConfig({
       monthKey,
       storeTarget: defaultStoreTarget,
+      bolttechTarget: defaultBolttechTarget,
       teamMembers: defaultTeamMembers
     });
     this.save();

@@ -1,5 +1,6 @@
 /**
  * Data Penjualan View — Search, Filter, CRUD, Formula Inspection, Import & Export.
+ * Displays per-row staff incentive without a store-wide accumulated incentive total.
  */
 
 import {
@@ -13,6 +14,7 @@ import {
 export function filterTransactions(allMonthTransactions, filters) {
   const q = String(filters.search || '').trim().toLowerCase();
   return allMonthTransactions.filter((tx) => {
+    if (filters.status === 'eligible' && (tx.status !== 'valid' || tx.deleted || !tx.eligible)) return false;
     if (filters.status === 'valid' && (tx.status !== 'valid' || tx.deleted)) return false;
     if (filters.status === 'excluded' && tx.status === 'valid' && !tx.deleted) return false;
     if (filters.dateFrom && tx.date < filters.dateFrom) return false;
@@ -34,10 +36,8 @@ export function renderSalesView({ estimate, config, uiState }) {
 
   const validFiltered = filtered.filter((t) => t.status === 'valid' && !t.deleted);
   const filteredSales = validFiltered.reduce((s, t) => s + t.resolvedAmount, 0);
-  const filteredIncentive = validFiltered.reduce((s, t) => s + (t.estimatedIncentive || 0), 0);
   const filteredUnits = validFiltered.reduce((s, t) => s + (Number(t.quantity) || 0), 0);
 
-  // Pagination
   const pageSize = uiState.salesPageSize || 25;
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(Math.max(1, uiState.salesPage || 1), totalPages);
@@ -57,6 +57,7 @@ export function renderSalesView({ estimate, config, uiState }) {
   const rowsHtml = pageRows.length
     ? pageRows.map((tx) => {
         const isExcluded = tx.status !== 'valid' || tx.deleted;
+        const isNonEligible = !isExcluded && !tx.eligible;
         const sourceBadge = tx.source === 'gsheets'
           ? (tx.isEdited ? '<span class="badge badge-warning">Sheets (Diedit)</span>' : '<span class="badge badge-neutral">Sheets</span>')
           : tx.source === 'import'
@@ -93,14 +94,16 @@ export function renderSalesView({ estimate, config, uiState }) {
             <td class="num tabular">
               ${isExcluded
                 ? `<span class="badge badge-danger">${tx.deleted ? 'Dihapus' : 'Dibatalkan / Retur'}</span>`
-                : `
-                  <div class="cell-primary" style="color:var(--accent)">${formatIDR(tx.estimatedIncentive)}</div>
-                  <div class="cell-sub">
-                    <button class="formula-chip" data-action="show-formula" data-tx-id="${escapeHtml(tx.id)}" title="Lihat rincian rumus perhitungan">
-                      ${escapeHtml(tx.trace?.rateDisplay || '-')} · Rumus
-                    </button>
-                  </div>
-                `}
+                : isNonEligible
+                  ? `<span class="badge badge-neutral">Non-Insentif</span>`
+                  : `
+                    <div class="cell-primary" style="color:var(--accent)">${formatIDR(tx.estimatedIncentive)}</div>
+                    <div class="cell-sub">
+                      <button class="formula-chip" data-action="show-formula" data-tx-id="${escapeHtml(tx.id)}" title="Lihat rincian rumus perhitungan">
+                        ${escapeHtml(tx.trace?.rateDisplay || '-')} · Rumus
+                      </button>
+                    </div>
+                  `}
             </td>
             <td style="white-space:nowrap">
               <button class="btn btn-ghost btn-sm" data-action="edit-tx" data-tx-id="${escapeHtml(tx.id)}">Edit</button>
@@ -129,7 +132,7 @@ export function renderSalesView({ estimate, config, uiState }) {
           <div class="page-eyebrow">Data Penjualan · ${escapeHtml(formatMonthID(estimate.monthKey))}</div>
           <h1 class="page-title">Transaksi Penjualan</h1>
           <p class="page-subtitle">
-            Kelola transaksi tersinkron dari Google Sheets <strong>Dashboard 2</strong> maupun input manual. Setiap perubahan langsung memperbarui target toko &amp; estimasi insentif tim.
+            Kelola transaksi tersinkron dari Google Sheets <strong>Dashboard 2</strong> maupun input manual. Insentif otomatis dihitung per staff untuk 5 kategori aktif.
           </p>
         </div>
         <div class="page-actions">
@@ -139,7 +142,6 @@ export function renderSalesView({ estimate, config, uiState }) {
         </div>
       </div>
 
-      <!-- Filter Card -->
       <div class="card card-compact">
         <div class="filter-bar">
           <div class="field">
@@ -155,9 +157,9 @@ export function renderSalesView({ estimate, config, uiState }) {
             <input id="f-date-to" type="date" class="input" value="${escapeHtml(filters.dateTo)}" data-filter="dateTo" />
           </div>
           <div class="field">
-            <label for="f-staff">Anggota Tim</label>
+            <label for="f-staff">Staff</label>
             <select id="f-staff" class="select" data-filter="staff">
-              <option value="">Semua Anggota</option>
+              <option value="">Semua Staff</option>
               ${staffOptions.map((s) => `<option value="${escapeHtml(s)}" ${filters.staff === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
             </select>
           </div>
@@ -180,33 +182,31 @@ export function renderSalesView({ estimate, config, uiState }) {
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border-hairline);flex-wrap:wrap;">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
             <div class="segmented">
-              <button class="segmented-btn ${filters.status === 'valid' ? 'active' : ''}" data-action="set-tx-status-filter" data-status="valid">Valid (${estimate.summary.validTransactionCount})</button>
-              <button class="segmented-btn ${filters.status === 'excluded' ? 'active' : ''}" data-action="set-tx-status-filter" data-status="excluded">Dibatalkan / Retur (${estimate.summary.excludedTransactionCount})</button>
-              <button class="segmented-btn ${filters.status === 'all' ? 'active' : ''}" data-action="set-tx-status-filter" data-status="all">Semua</button>
+              <button class="segmented-btn ${filters.status === 'eligible' ? 'active' : ''}" data-action="set-tx-status-filter" data-status="eligible">5 Kategori Insentif (${estimate.summary.eligibleTransactionCount})</button>
+              <button class="segmented-btn ${filters.status === 'valid' ? 'active' : ''}" data-action="set-tx-status-filter" data-status="valid">Semua Valid (${estimate.summary.validTransactionCount})</button>
+              <button class="segmented-btn ${filters.status === 'excluded' ? 'active' : ''}" data-action="set-tx-status-filter" data-status="excluded">Retur / Batal (${estimate.summary.excludedTransactionCount})</button>
             </div>
             <button class="btn btn-ghost btn-sm" data-action="reset-sales-filters">Reset Filter</button>
           </div>
           <div class="tabular" style="font-size:13px;color:var(--text-secondary);">
             Menampilkan <strong>${formatNumber(filtered.length)}</strong> baris ·
-            Penjualan: <strong>${formatIDR(filteredSales)}</strong> (${formatNumber(filteredUnits)} unit) ·
-            Est. Insentif: <strong style="color:var(--accent)">${formatIDR(filteredIncentive)}</strong>
+            Nilai Penjualan: <strong>${formatIDR(filteredSales)}</strong> (${formatNumber(filteredUnits)} unit)
           </div>
         </div>
       </div>
 
-      <!-- Transactions Table -->
       <div class="card" style="padding:0;overflow:hidden;">
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
                 <th>Tanggal &amp; Ref</th>
-                <th>Anggota Tim</th>
+                <th>Staff</th>
                 <th>Produk &amp; Kategori</th>
                 <th>Tipe Penjualan</th>
                 <th class="num">Qty</th>
                 <th class="num">Nilai (${escapeHtml(config.salesValueBasis)})</th>
-                <th class="num">Estimasi Insentif</th>
+                <th class="num">Est. Insentif Staff</th>
                 <th>Aksi</th>
               </tr>
             </thead>

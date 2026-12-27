@@ -1,5 +1,7 @@
 /**
- * Dashboard Utama View — Clean Apple-inspired Executive Overview.
+ * Dashboard Utama View — Staff-Centric Overview + Store Bolttech Tier Monitor.
+ * NOTE: Intentionally omits store-wide accumulated incentive total; incentives
+ * are presented strictly per individual staff member.
  */
 
 import { renderCategoryDonut, renderDailyTrendChart } from '../charts.js';
@@ -10,18 +12,18 @@ import {
   formatMonthID,
   formatNumber,
   formatPercent,
-  getInitials
+  formatRatePercent
 } from '../formatters.js';
+import { renderAvatarHtml } from './team.js';
 
 export function renderDashboardView({ estimate, config, uiState, sheetMeta }) {
-  const { summary, dailySeries, teamSummary, categorySummary, validation, isSimulated, simulatedAchievementPct } = estimate;
+  const { summary, dailySeries, teamSummary, categorySummary, validation, isSimulated, simulatedBolttechPct } = estimate;
   const tiers = [...(config.tiers || [])].sort((a, b) => Number(a.minPct) - Number(b.minPct));
 
-  // Progress bar scale goes up to max(120, highestTierMin + 15) so 110%+ tier marker stays cleanly visible
-  const highestMin = tiers.length ? Number(tiers[tiers.length - 1].minPct) : 110;
-  const scaleMax = Math.max(120, highestMin + 15);
-  const barPct = Math.min(100, (summary.effectiveAchievementPct / scaleMax) * 100);
-  const isTargetMet = summary.effectiveAchievementPct >= 100;
+  // Bolttech Store Target Progress Bar scale (up to 130% so 90%, 100%, 115% markers stay cleanly spaced)
+  const scaleMax = 130;
+  const barPct = Math.min(100, (summary.effectiveBolttechPct / scaleMax) * 100);
+  const isBolttechMet = summary.effectiveBolttechPct >= 100;
 
   const tierMarkersHtml = tiers
     .filter((t) => Number(t.minPct) > 0 && Number(t.minPct) < scaleMax)
@@ -36,21 +38,23 @@ export function renderDashboardView({ estimate, config, uiState, sheetMeta }) {
 
   const tierChipsHtml = tiers.map((t) => {
     const isActive = summary.activeTier && summary.activeTier.id === t.id;
-    const simTarget = t.maxPct === null ? Number(t.minPct) + 2 : (Number(t.minPct) + Number(t.maxPct)) / 2;
+    const boltRule = (config.products || []).find((p) => p.id === 'prod_bolttech');
+    const tierRate = boltRule ? Number(boltRule.rates?.reguler?.[t.id] ?? t.defaultBolttechRate ?? 0) : (t.defaultBolttechRate ?? 0);
+    const simTarget = t.id === 'tier_1' ? 80 : t.id === 'tier_2' ? 95 : t.id === 'tier_3' ? 112 : 120;
     return `
       <button class="tier-chip ${isActive ? (isSimulated ? 'simulated' : 'active') : ''}"
-              data-action="simulate-tier" data-pct="${simTarget}"
-              title="Klik untuk simulasi tier ${escapeHtml(t.label)}">
-        ${escapeHtml(t.label)}
+              data-action="simulate-bolttech-tier" data-pct="${simTarget}"
+              title="Klik untuk simulasi tier Bolttech toko ${escapeHtml(t.label)} (${formatRatePercent(tierRate)})">
+        ${escapeHtml(t.label)} · <strong>${formatRatePercent(tierRate)}</strong>
       </button>
     `;
   }).join('');
 
   const nextTierMessage = isSimulated
-    ? `Mode simulasi aktif pada pencapaian ${formatPercent(simulatedAchievementPct, 1)}. Seluruh estimasi di bawah memakai tier ini sementara tanpa mengubah data asli.`
+    ? `Mode simulasi aktif pada pencapaian Bolttech toko ${formatPercent(simulatedBolttechPct, 1)} (rate ${formatRatePercent(summary.activeBolttechRate)}). Data asli tidak berubah.`
     : summary.nextTier
-      ? `Butuh <strong>${formatIDR(summary.salesToNextTier)}</strong> lagi untuk masuk ke tier <strong>${escapeHtml(summary.nextTier.label)}</strong>.`
-      : `Toko sudah berada pada <strong>tier tertinggi</strong> (${escapeHtml(summary.activeTier?.label || '-')}).`;
+      ? `Butuh <strong>${formatIDR(summary.bolttechSalesToNextTier)}</strong> revenue Bolttech lagi untuk naik ke tier <strong>${escapeHtml(summary.nextTier.label)}</strong>.`
+      : `Pencapaian Bolttech toko sudah berada pada <strong>tier tertinggi</strong> (${escapeHtml(summary.activeTier?.label || '-')}).`;
 
   const validationBanner = (!validation.valid || summary.unconfiguredTxCount > 0)
     ? `
@@ -59,7 +63,7 @@ export function renderDashboardView({ estimate, config, uiState, sheetMeta }) {
           <strong>${validation.valid ? 'Perhatian Konfigurasi Rate' : 'Konfigurasi Belum Lengkap'}</strong>
           <ul class="alert-list">
             ${validation.errors.map((e) => `<li>${escapeHtml(e)}</li>`).join('')}
-            ${summary.unconfiguredTxCount > 0 ? `<li>${formatNumber(summary.unconfiguredTxCount)} transaksi belum memiliki rate lengkap (dihitung Rp 0 sementara).</li>` : ''}
+            ${summary.unconfiguredTxCount > 0 ? `<li>${formatNumber(summary.unconfiguredTxCount)} transaksi belum memiliki rate lengkap.</li>` : ''}
           </ul>
         </div>
         <button class="btn btn-secondary btn-sm" data-nav="settings">Buka Pengaturan</button>
@@ -71,7 +75,7 @@ export function renderDashboardView({ estimate, config, uiState, sheetMeta }) {
     ? `
       <div class="alert-banner info">
         <div>
-          <strong>Mode Simulasi Tier Aktif (${formatPercent(simulatedAchievementPct, 1)})</strong> — Menampilkan proyeksi estimasi insentif apabila toko mencapai tier <strong>${escapeHtml(summary.activeTier?.label || '-')}</strong>. Pencapaian aktual bulan ini: ${formatPercent(summary.achievementPct, 2)}.
+          <strong>Mode Simulasi Bolttech Toko Aktif (${formatPercent(simulatedBolttechPct, 1)})</strong> — Seluruh staff disimulasikan memakai rate Bolttech <strong>${formatRatePercent(summary.activeBolttechRate)}</strong> (${escapeHtml(summary.activeTier?.label || '-')}). Aktual Bolttech toko: ${formatPercent(summary.bolttechAchievementPct, 2)}.
         </div>
         <button class="btn btn-primary btn-sm" data-action="reset-simulation">Kembali ke Aktual</button>
       </div>
@@ -83,13 +87,15 @@ export function renderDashboardView({ estimate, config, uiState, sheetMeta }) {
     ? teamSummary.map((m) => {
         const w = Math.max(m.estimatedIncentive > 0 ? 4 : 0, (m.estimatedIncentive / maxIncentive) * 100);
         return `
-          <div class="rank-item" data-action="open-member" data-staff="${escapeHtml(m.staffName)}" role="button" tabindex="0">
+          <div class="rank-item" data-action="select-staff-spotlight" data-staff="${escapeHtml(m.staffName)}" role="button" tabindex="0">
             <div class="rank-item-head">
               <div class="rank-member">
-                <span class="avatar">${escapeHtml(getInitials(m.staffName))}</span>
+                ${renderAvatarHtml(m, 'sm')}
                 <div style="min-width:0">
                   <div class="rank-name">${escapeHtml(m.staffName)}</div>
-                  <div class="rank-role">${escapeHtml(m.position)} · ${formatNumber(m.transactionCount)} trx · ${formatPercent(m.contributionPct, 1)} toko</div>
+                  <div class="rank-role tabular">
+                    Core ${formatCompactIDR(m.coreIncentive)} · Aks ${formatCompactIDR(m.aksesorisIncentive)} · Bolt ${formatCompactIDR(m.bolttechIncentive)}
+                  </div>
                 </div>
               </div>
               <div class="rank-val tabular">
@@ -103,67 +109,65 @@ export function renderDashboardView({ estimate, config, uiState, sheetMeta }) {
           </div>
         `;
       }).join('')
-    : '<div class="empty-state"><p>Belum ada data anggota tim pada periode ini.</p></div>';
+    : '<div class="empty-state"><p>Belum ada data staff pada periode ini.</p></div>';
 
-  const activeStaffCount = teamSummary.filter((m) => m.transactionCount > 0).length;
-  const avgIncentive = activeStaffCount > 0 ? summary.totalEstimatedIncentive / activeStaffCount : 0;
-  const avgBasket = summary.validTransactionCount > 0 ? summary.totalSales / summary.validTransactionCount : 0;
+  const totalCoreUnits = summary.coreUnits.iPhone + summary.coreUnits.iPad + summary.coreUnits.MacBook;
 
   return `
     <section class="stack-lg">
       <div class="page-header">
         <div>
           <div class="page-eyebrow">Ringkasan Periode · ${escapeHtml(formatMonthID(estimate.monthKey))}</div>
-          <h1 class="page-title">Dashboard Insentif Tim</h1>
+          <h1 class="page-title">Dashboard Performa &amp; Insentif Staff</h1>
           <p class="page-subtitle">
-            Pemantauan pencapaian target toko dan estimasi insentif otomatis dari tanggal 1 hingga akhir bulan berdasarkan data <strong>${escapeHtml(sheetMeta.spreadsheetTitle || 'Dashboard 2')}</strong>.
+            Pemantauan pencapaian target toko, klasifikasi tier Bolttech toko, dan estimasi insentif masing-masing staff dari <strong>${escapeHtml(sheetMeta.spreadsheetTitle || 'Dashboard 2')}</strong>.
           </p>
         </div>
         <div class="page-actions">
-          <button class="btn btn-secondary" data-nav="products">Atur Rate Produk</button>
+          <button class="btn btn-secondary" data-nav="team">Tampilan per Staff</button>
           <button class="btn btn-primary" data-action="open-tx-modal">+ Tambah Transaksi</button>
         </div>
       </div>
 
       <div class="estimate-banner">
         <div class="estimate-banner-left">
-          <span class="estimate-pill">Estimasi</span>
+          <span class="estimate-pill">Estimasi per Staff</span>
           <span>
-            Seluruh angka insentif merupakan <strong>estimasi berjalan</strong> mengikuti tier target toko bulan ini (${escapeHtml(summary.activeTier?.label || '-')}) dan <strong>bukan nilai final pembayaran</strong>.
+            Insentif dihitung khusus untuk <strong>5 kategori aktif</strong> (iPhone, iPad, MacBook per unit; Aksesoris termasuk Watch 1% revenue; Bolttech mengikuti tier pencapaian Bolttech toko) dan <strong>bukan nilai final pembayaran</strong>.
           </span>
         </div>
-        <span class="badge badge-neutral">Basis Penjualan: ${escapeHtml(config.salesValueBasis || 'Gross')}</span>
+        <span class="badge badge-neutral">Basis: ${escapeHtml(config.salesValueBasis || 'Gross')}</span>
       </div>
 
       ${validationBanner}
       ${simBanner}
 
-      <!-- Hero Store Target Achievement & Tier Card -->
+      <!-- Hero Bolttech Store Achievement & Tier Card (Drives every staff's Bolttech %) -->
       <div class="target-hero">
         <div class="target-hero-top">
           <div>
-            <div class="kpi-label" style="margin-bottom:8px;">Pencapaian Target Penjualan Toko</div>
+            <div class="kpi-label" style="margin-bottom:8px;">Pencapaian Target Bolttech Toko (Penentu Rate Bolttech Tiap Staff)</div>
             <div class="target-pct-block">
-              <span class="target-pct-value tabular">${formatPercent(summary.effectiveAchievementPct, 2)}</span>
-              <span class="badge ${isTargetMet ? 'badge-success' : 'badge-accent'}">
-                Tier Aktif: ${escapeHtml(summary.activeTier?.label || 'Belum Ditentukan')}
+              <span class="target-pct-value tabular">${formatPercent(summary.effectiveBolttechPct, 2)}</span>
+              <span class="badge ${isBolttechMet ? 'badge-success' : 'badge-accent'}">
+                Rate Bolttech Aktif: ${formatRatePercent(summary.activeBolttechRate)} (${escapeHtml(summary.activeTier?.label || '-')})
               </span>
             </div>
           </div>
 
           <div class="target-metrics-row tabular">
             <div class="target-metric-item">
-              <span class="label">Total Sales Bulan Berjalan</span>
-              <span class="val">${formatIDR(summary.totalSales)}</span>
+              <span class="label">Revenue Bolttech Toko</span>
+              <span class="val">${formatIDR(summary.bolttechStoreSales)}</span>
             </div>
             <div class="target-metric-item">
-              <span class="label">Target Penjualan Toko</span>
-              <span class="val">${formatIDR(summary.storeTarget)}</span>
+              <span class="label">Target Bolttech Toko</span>
+              <span class="val">${formatIDR(summary.bolttechTarget)}</span>
             </div>
             <div class="target-metric-item">
-              <span class="label">${summary.remainingTarget > 0 ? 'Sisa Target Harus Dicapai' : 'Surplus Di Atas Target'}</span>
-              <span class="val" style="color:${summary.remainingTarget > 0 ? 'var(--text-primary)' : 'var(--success)'}">
-                ${summary.remainingTarget > 0 ? formatIDR(summary.remainingTarget) : `+${formatIDR(summary.surplusTarget)}`}
+              <span class="label">${summary.bolttechRemaining > 0 ? 'Sisa Target Bolttech' : 'Surplus Bolttech'}</span>
+              <span class="val" style="color:${summary.bolttechRemaining > 0 ? 'var(--text-primary)' : 'var(--success)'}">
+                ${summary.bolttechRemaining > 0 ? formatIDR(summary.bolttechRemaining) : `+${formatIDR(summary.bolttechStoreSales - summary.bolttechTarget)}`}
               </span>
             </div>
           </div>
@@ -171,7 +175,7 @@ export function renderDashboardView({ estimate, config, uiState, sheetMeta }) {
 
         <div class="tier-progress-wrap">
           <div class="tier-progress-track">
-            <div class="tier-progress-fill ${isTargetMet ? 'met' : ''}" style="width:${barPct.toFixed(2)}%"></div>
+            <div class="tier-progress-fill ${isBolttechMet ? 'met' : ''}" style="width:${barPct.toFixed(2)}%"></div>
             ${tierMarkersHtml}
           </div>
           <div class="tier-scale-spacer"></div>
@@ -181,61 +185,63 @@ export function renderDashboardView({ estimate, config, uiState, sheetMeta }) {
           <div style="font-size:13px;color:var(--text-secondary);">
             ${nextTierMessage}
           </div>
-          <div class="tier-chips" aria-label="Simulasi cepat tier pencapaian">
-            <span style="font-size:11.5px;color:var(--text-tertiary);margin-right:2px;">Pratinjau Tier:</span>
+          <div class="tier-chips" aria-label="Simulasi cepat tier Bolttech toko">
+            <span style="font-size:11.5px;color:var(--text-tertiary);margin-right:2px;">Simulasi Bolttech:</span>
             ${tierChipsHtml}
             ${isSimulated ? '<button class="btn btn-ghost btn-sm" data-action="reset-simulation">Reset</button>' : ''}
           </div>
         </div>
       </div>
 
-      <!-- Core KPI Grid -->
+      <!-- Core KPI Grid (NO Store Accumulated Incentive Total!) -->
       <div class="grid-kpi">
         <div class="kpi-card">
           <div class="kpi-label-row">
-            <span class="kpi-label">Total Estimasi Insentif Tim</span>
-            <span class="badge badge-accent">Estimasi</span>
-          </div>
-          <div class="kpi-value accent tabular">${formatIDR(summary.totalEstimatedIncentive)}</div>
-          <div class="kpi-meta tabular">Rata-rata ${formatIDR(avgIncentive)} / anggota aktif (${activeStaffCount} orang)</div>
-        </div>
-
-        <div class="kpi-card">
-          <div class="kpi-label-row">
-            <span class="kpi-label">Total Sales Bulan Berjalan</span>
-            <span class="badge badge-neutral">${escapeHtml(config.salesValueBasis)}</span>
+            <span class="kpi-label">Total Sales Toko</span>
+            <span class="badge badge-neutral">${formatPercent(summary.achievementPct, 1)}</span>
           </div>
           <div class="kpi-value tabular">${formatIDR(summary.totalSales)}</div>
-          <div class="kpi-meta tabular">Target: ${formatCompactIDR(summary.storeTarget)} (${formatPercent(summary.achievementPct, 1)})</div>
+          <div class="kpi-meta tabular">Target Toko: ${formatCompactIDR(summary.storeTarget)}</div>
         </div>
 
         <div class="kpi-card">
           <div class="kpi-label-row">
-            <span class="kpi-label">Jumlah Transaksi Valid</span>
+            <span class="kpi-label">Sisa Target Penjualan Toko</span>
+          </div>
+          <div class="kpi-value tabular" style="color:${summary.remainingTarget > 0 ? 'var(--text-primary)' : 'var(--success)'}">
+            ${summary.remainingTarget > 0 ? formatIDR(summary.remainingTarget) : `+${formatIDR(summary.surplusTarget)}`}
+          </div>
+          <div class="kpi-meta tabular">${summary.remainingTarget > 0 ? 'Menuju 100% target keseluruhan' : 'Target toko bulan ini tercapai'}</div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label-row">
+            <span class="kpi-label">Unit Core Terjual</span>
+            <span class="badge badge-accent">Per Unit</span>
+          </div>
+          <div class="kpi-value tabular">${formatNumber(totalCoreUnits)} <span style="font-size:14px;font-weight:500;color:var(--text-secondary)">unit</span></div>
+          <div class="kpi-meta tabular">iPhone ${summary.coreUnits.iPhone} · iPad ${summary.coreUnits.iPad} · MacBook ${summary.coreUnits.MacBook}</div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label-row">
+            <span class="kpi-label">Transaksi Valid</span>
             ${summary.excludedTransactionCount > 0
-              ? `<span class="badge badge-neutral" title="Transaksi retur/dibatalkan otomatis dikecualikan">${summary.excludedTransactionCount} dikecualikan</span>`
+              ? `<span class="badge badge-neutral">${summary.excludedTransactionCount} retur</span>`
               : ''}
           </div>
-          <div class="kpi-value tabular">${formatNumber(summary.validTransactionCount)}</div>
-          <div class="kpi-meta tabular">${summary.uniquePosCount > 0 ? `${formatNumber(summary.uniquePosCount)} struk POS · ` : ''}Rata-rata ${formatCompactIDR(avgBasket)}/item</div>
-        </div>
-
-        <div class="kpi-card">
-          <div class="kpi-label-row">
-            <span class="kpi-label">Total Produk Terjual</span>
-          </div>
-          <div class="kpi-value tabular">${formatNumber(summary.totalUnitsSold)} <span style="font-size:14px;font-weight:500;color:var(--text-secondary)">unit</span></div>
-          <div class="kpi-meta tabular">${categorySummary.length} kategori produk aktif terjual</div>
+          <div class="kpi-value tabular">${formatNumber(summary.eligibleTransactionCount)} <span style="font-size:13px;font-weight:500;color:var(--text-secondary)">item insentif</span></div>
+          <div class="kpi-meta tabular">Dari ${formatNumber(summary.validTransactionCount)} trx valid (${summary.nonEligibleTransactionCount} non-insentif)</div>
         </div>
       </div>
 
-      <!-- Daily Sales Trend Chart -->
+      <!-- Daily Store Sales Trend Chart -->
       <div class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">Tren Penjualan Harian</h2>
+            <h2 class="card-title">Tren Penjualan Harian Toko</h2>
             <p class="card-subtitle">
-              Pergerakan penjualan dari tanggal 1 s.d. akhir ${escapeHtml(formatMonthID(estimate.monthKey))}. Arahkan kursor pada grafik untuk rincian harian.
+              Pergerakan penjualan tanggal 1 s.d. akhir ${escapeHtml(formatMonthID(estimate.monthKey))}. Arahkan kursor untuk rincian harian.
             </p>
           </div>
           <div class="segmented" role="tablist">
@@ -251,10 +257,10 @@ export function renderDashboardView({ estimate, config, uiState, sheetMeta }) {
         <div class="card">
           <div class="card-header">
             <div>
-              <h2 class="card-title">Estimasi Insentif per Anggota Tim</h2>
-              <p class="card-subtitle">Klik nama anggota untuk melihat rincian transaksi &amp; rumus insentif.</p>
+              <h2 class="card-title">Estimasi Insentif per Staff</h2>
+              <p class="card-subtitle">Estimasi pribadi masing-masing staff. Klik nama untuk buka tampilan 1 layar penuh.</p>
             </div>
-            <button class="btn btn-ghost btn-sm" data-nav="team">Lihat Semua →</button>
+            <button class="btn btn-ghost btn-sm" data-nav="team">Halaman Staff →</button>
           </div>
           <div class="rank-list">${teamBarsHtml}</div>
         </div>
@@ -262,12 +268,12 @@ export function renderDashboardView({ estimate, config, uiState, sheetMeta }) {
         <div class="card">
           <div class="card-header">
             <div>
-              <h2 class="card-title">Kontribusi Kategori Produk</h2>
-              <p class="card-subtitle">Distribusi penjualan dan estimasi insentif berdasarkan kategori.</p>
+              <h2 class="card-title">Kontribusi 5 Kategori Insentif</h2>
+              <p class="card-subtitle">Distribusi penjualan pada iPhone, iPad, MacBook, Aksesoris (+Watch), dan Bolttech.</p>
             </div>
-            <button class="btn btn-ghost btn-sm" data-nav="sales">Detail Transaksi →</button>
+            <button class="btn btn-ghost btn-sm" data-nav="sales">Data Penjualan →</button>
           </div>
-          ${renderCategoryDonut(categorySummary, summary.totalSales)}
+          ${renderCategoryDonut(categorySummary, summary.eligibleTotalSales)}
         </div>
       </div>
     </section>

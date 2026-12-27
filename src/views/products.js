@@ -1,9 +1,14 @@
 /**
- * Pengaturan Produk, Tipe Penjualan, dan Matriks Rate Insentif per Tier Pencapaian Toko.
+ * Pengaturan Produk, Tipe Penjualan, dan Matriks Rate Insentif.
+ * Mendukung 5 kategori aktif:
+ *  - Core (iPhone, iPad, MacBook) => per unit (nominal Rp)
+ *  - Aksesoris (incl. Apple Watch & lainnya) => % dari revenue
+ *  - Bolttech => % dari revenue sesuai Tier Pencapaian Target Bolttech Toko (1%, 3%, 5%, 8%)
+ * Admin tetap dapat menambah produk baru atau mengubah rate/basis kapan saja.
  */
 
 import { sortTiers } from '../engine.js';
-import { escapeHtml, formatIDR, formatMonthID, formatPercent } from '../formatters.js';
+import { escapeHtml, formatIDR, formatMonthID, formatRatePercent } from '../formatters.js';
 
 export function renderProductsView({ estimate, config, uiState }) {
   const products = config.products || [];
@@ -15,7 +20,9 @@ export function renderProductsView({ estimate, config, uiState }) {
 
   const productListHtml = products.map((p) => {
     const isSel = selectedProduct && p.id === selectedProduct.id;
-    const basisLabel = p.basis === 'unit' ? `${formatIDR(p.baseRate)} / unit` : `${formatPercent(p.baseRate, 2)} nilai`;
+    const basisLabel = p.basis === 'unit'
+      ? `${formatIDR(p.baseRate)} / unit`
+      : (p.usesStoreTier ? '1% – 8% (Tier Bolttech)' : `${formatRatePercent(p.baseRate)} revenue`);
     return `
       <button class="product-list-item ${isSel ? 'active' : ''} ${p.active === false ? 'inactive' : ''}"
               data-action="select-product" data-product-id="${escapeHtml(p.id)}">
@@ -24,8 +31,8 @@ export function renderProductsView({ estimate, config, uiState }) {
           <span class="badge ${p.active === false ? 'badge-neutral' : 'badge-success'}">${p.active === false ? 'Nonaktif' : 'Aktif'}</span>
         </div>
         <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-secondary);">
-          <span>${escapeHtml(p.category)}</span>
-          <span class="tabular">Dasar: ${escapeHtml(basisLabel)}</span>
+          <span>${p.basis === 'unit' ? 'Per Unit (Rp)' : 'By Revenue (%)'}</span>
+          <span class="tabular">${escapeHtml(basisLabel)}</span>
         </div>
       </button>
     `;
@@ -34,19 +41,19 @@ export function renderProductsView({ estimate, config, uiState }) {
   let detailHtml = `
     <div class="card empty-state">
       <h3>Belum ada produk</h3>
-      <p>Klik "+ Tambah Produk" untuk membuat aturan insentif produk pertama Anda.</p>
+      <p>Klik "+ Tambah Produk" untuk membuat aturan insentif produk.</p>
     </div>
   `;
 
   if (selectedProduct) {
     const isUnit = selectedProduct.basis === 'unit';
-    const unitSuffix = isUnit ? 'Rp / unit' : '% nilai';
+    const unitSuffix = isUnit ? 'Rp / unit' : '% revenue';
 
     const matrixHeaderCols = tiers.map((t) => `
       <th class="num" style="${t.id === activeTierId ? 'background:var(--accent-soft);color:var(--accent);' : ''}">
         <div>${escapeHtml(t.label)}</div>
         <div style="font-size:10.5px;font-weight:500;text-transform:none;opacity:0.85;">
-          ${t.id === activeTierId ? 'Tier Aktif Saat Ini' : (t.maxPct === null ? `≥ ${t.minPct}%` : `${t.minPct}% – <${t.maxPct}%`)}
+          ${t.id === activeTierId ? 'Tier Bolttech Aktif' : (t.maxPct === null ? `≥ ${t.minPct}%` : `${t.minPct}% – <${t.maxPct}%`)}
         </div>
       </th>
     `).join('');
@@ -58,7 +65,7 @@ export function renderProductsView({ estimate, config, uiState }) {
         return `
           <td class="num" style="${t.id === activeTierId ? 'background:rgba(0,113,227,0.035);' : ''}">
             <input type="number"
-                   step="${isUnit ? '500' : '0.01'}"
+                   step="${isUnit ? '500' : '0.1'}"
                    min="0"
                    class="input input-sm input-rate"
                    style="${isMissing ? 'border-color:var(--danger);' : ''}"
@@ -85,18 +92,23 @@ export function renderProductsView({ estimate, config, uiState }) {
 
     detailHtml = `
       <div class="stack-lg">
-        <!-- Product Metadata Form -->
         <div class="card">
           <div class="card-header">
             <div>
               <h2 class="card-title">${escapeHtml(selectedProduct.name)}</h2>
-              <p class="card-subtitle">Semua perubahan parameter dan rate di bawah langsung memperbarui estimasi insentif periode ${escapeHtml(formatMonthID(estimate.monthKey))}.</p>
+              <p class="card-subtitle">
+                ${isUnit
+                  ? 'Perhitungan insentif per unit (nominal Rupiah). Ubah angka di bawah dan langsung berlaku untuk periode ' + escapeHtml(formatMonthID(estimate.monthKey)) + '.'
+                  : selectedProduct.usesStoreTier
+                    ? 'Perhitungan berdasarkan revenue staff dengan persentase mengikuti tier pencapaian target Bolttech toko.'
+                    : 'Perhitungan berdasarkan persentase revenue penjualan staff.'}
+              </p>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn btn-secondary btn-sm" data-action="toggle-product-active" data-product-id="${escapeHtml(selectedProduct.id)}">
                 ${selectedProduct.active === false ? 'Aktifkan Produk' : 'Nonaktifkan'}
               </button>
-              <button class="btn btn-danger-ghost btn-sm" data-action="delete-product" data-product-id="${escapeHtml(selectedProduct.id)}">Hapus Produk</button>
+              <button class="btn btn-danger-ghost btn-sm" data-action="delete-product" data-product-id="${escapeHtml(selectedProduct.id)}">Hapus</button>
             </div>
           </div>
 
@@ -117,40 +129,41 @@ export function renderProductsView({ estimate, config, uiState }) {
               <label for="prod-basis">Basis Perhitungan Insentif</label>
               <select id="prod-basis" class="select"
                       data-action="edit-product-field" data-product-id="${escapeHtml(selectedProduct.id)}" data-field="basis">
-                <option value="revenue" ${selectedProduct.basis === 'revenue' ? 'selected' : ''}>Persentase dari Nilai Penjualan (%)</option>
-                <option value="unit" ${selectedProduct.basis === 'unit' ? 'selected' : ''}>Nominal Tetap per Unit Terjual (Rp / unit)</option>
+                <option value="unit" ${selectedProduct.basis === 'unit' ? 'selected' : ''}>Per Unit — Nominal Rupiah (Rp / unit)</option>
+                <option value="revenue" ${selectedProduct.basis === 'revenue' ? 'selected' : ''}>By Revenue / Value — Persentase (%)</option>
               </select>
             </div>
             <div class="field">
-              <label for="prod-base-rate">Rate Dasar (${unitSuffix})</label>
+              <label for="prod-base-rate">${isUnit ? 'Nominal Insentif per Unit (Rp)' : 'Persentase Dasar (%)'}</label>
               <div style="display:flex;gap:8px;">
-                <input id="prod-base-rate" type="number" step="${isUnit ? '500' : '0.01'}" min="0" class="input tabular"
+                <input id="prod-base-rate" type="number" step="${isUnit ? '500' : '0.1'}" min="0" class="input tabular"
                        value="${escapeHtml(selectedProduct.baseRate ?? 0)}"
                        data-action="edit-product-field" data-product-id="${escapeHtml(selectedProduct.id)}" data-field="baseRate" />
                 <button class="btn btn-secondary btn-sm" style="height:36px;"
                         data-action="autofill-product-rates" data-product-id="${escapeHtml(selectedProduct.id)}"
-                        title="Isi otomatis semua sel matriks berdasarkan rate dasar & pengali tier">
-                  Isi Matriks
+                        title="Terapkan nilai ini ke seluruh sel matriks produk ini">
+                  Terapkan Semua
                 </button>
               </div>
             </div>
           </div>
 
           <div class="field" style="margin-top:14px;">
-            <label for="prod-keywords">Kata Kunci Pencocokan Otomatis dari Google Sheets (pisahkan dengan koma, opsional)</label>
-            <input id="prod-keywords" class="input" placeholder="contoh: iphone 16, pro max, airpods"
+            <label for="prod-keywords">Kata Kunci Pencocokan Otomatis dari Google Sheets (opsional)</label>
+            <input id="prod-keywords" class="input" placeholder="contoh: iphone, ipad, macbook, watch, tecprotec"
                    value="${escapeHtml((selectedProduct.matchKeywords || []).join(', '))}"
                    data-action="edit-product-keywords" data-product-id="${escapeHtml(selectedProduct.id)}" />
           </div>
         </div>
 
-        <!-- Product x Sales Type x Store Tier Matrix -->
         <div class="card" style="padding:0;overflow:hidden;">
           <div style="padding:20px 24px 14px;display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;">
             <div>
               <h2 class="card-title">Matriks Rate Insentif (${unitSuffix})</h2>
               <p class="card-subtitle">
-                Produk yang sama dapat memiliki rate berbeda berdasarkan <strong>Tipe Penjualan</strong> dan <strong>Tier Pencapaian Target Toko</strong>. Kolom biru menandakan tier toko yang aktif saat ini.
+                ${selectedProduct.usesStoreTier
+                  ? 'Bolttech memakai tier pencapaian Bolttech toko: 0–89,9% (1%), 90–99,9% (3%), 100–114,9% (5%), 115–999,9% (8%). Semua angka dapat diubah langsung.'
+                  : 'Anda dapat mengisi angka yang sama di semua kolom, atau membedakan rate per tipe penjualan maupun per tier jika diperlukan.'}
               </p>
             </div>
             <button class="btn btn-secondary btn-sm" data-action="open-salestype-modal">+ Tambah Tipe Penjualan</button>
@@ -170,8 +183,10 @@ export function renderProductsView({ estimate, config, uiState }) {
             Rumus untuk produk ini:
             <strong style="color:var(--text-primary)">
               ${isUnit
-                ? 'Estimasi Insentif = Jumlah Unit Terjual × Rate (Rp/unit) sesuai Tipe Penjualan &amp; Tier Toko'
-                : 'Estimasi Insentif = Nilai Transaksi × (Rate % ÷ 100) sesuai Tipe Penjualan &amp; Tier Toko'}
+                ? 'Estimasi Insentif Staff = Jumlah Unit Terjual × Nominal Rp/unit'
+                : selectedProduct.usesStoreTier
+                  ? 'Estimasi Insentif Staff = Akumulasi Revenue Bolttech Staff × Rate % sesuai Tier Pencapaian Bolttech Toko'
+                  : 'Estimasi Insentif Staff = Akumulasi Revenue Penjualan Staff × Rate %'}
             </strong>
           </div>
         </div>
@@ -183,14 +198,14 @@ export function renderProductsView({ estimate, config, uiState }) {
     <section class="stack-lg">
       <div class="page-header">
         <div>
-          <div class="page-eyebrow">Produk &amp; Skema Insentif · ${escapeHtml(formatMonthID(estimate.monthKey))}</div>
-          <h1 class="page-title">Produk, Tipe Penjualan &amp; Rate</h1>
+          <div class="page-eyebrow">Skema 5 Produk Aktif · ${escapeHtml(formatMonthID(estimate.monthKey))}</div>
+          <h1 class="page-title">Produk &amp; Pengaturan Rate</h1>
           <p class="page-subtitle">
-            Tidak ada persentase permanen di dalam kode. Atur produk, basis perhitungan, tipe penjualan, dan matriks rate per tier target toko secara bebas.
+            Saat ini aktif 5 kategori: <strong>iPhone</strong> (Rp 8rb/unit), <strong>iPad</strong> (Rp 8rb/unit), <strong>MacBook</strong> (Rp 25rb/unit), <strong>Aksesoris + Watch</strong> (1% revenue), dan <strong>Bolttech</strong> (1% / 3% / 5% / 8% sesuai tier Bolttech toko).
           </p>
         </div>
         <div class="page-actions">
-          <button class="btn btn-secondary" data-nav="settings">Atur Tier Target</button>
+          <button class="btn btn-secondary" data-nav="settings">Atur Target &amp; Tier</button>
           <button class="btn btn-primary" data-action="open-product-modal">+ Tambah Produk</button>
         </div>
       </div>
@@ -212,7 +227,7 @@ export function renderProductsView({ estimate, config, uiState }) {
       <div class="product-grid">
         <div class="card card-compact">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
-            <span style="font-size:13px;font-weight:600;color:var(--text-primary)">Daftar Produk (${products.length})</span>
+            <span style="font-size:13px;font-weight:600;color:var(--text-primary)">Produk Insentif (${products.length})</span>
             <span class="badge badge-neutral">Periode ini</span>
           </div>
           <div class="product-list">${productListHtml}</div>

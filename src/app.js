@@ -1,7 +1,7 @@
 /**
- * Main Application Controller for Sales Incentive Estimator.
- * Orchestrates Dashboard 2 Google Sheets loading, per-month storage, real-time
- * recalculation, interactive modals, CSV/JSON import-export, and tooltips.
+ * Main Application Controller for Sales Incentive Estimator (Staff-Centric).
+ * Orchestrates Dashboard 2 Google Sheets loading, per-month storage, 5-product
+ * & Bolttech store-tier calculation, fullscreen staff toggle, modals, and tooltips.
  */
 
 import { calculateMonthEstimate, matchProductRule, sortTiers } from './engine.js';
@@ -30,16 +30,15 @@ import { renderDashboardView } from './views/dashboard.js';
 import { renderProductsView } from './views/products.js';
 import { filterTransactions, renderSalesView } from './views/sales.js';
 import { renderSettingsView } from './views/settings.js';
-import { renderMemberDetailView, renderTeamSummaryView } from './views/team.js';
+import { renderTeamSummaryView } from './views/team.js';
 
 const store = new IncentiveStore();
 
 const appState = {
   bundle: null,
   selectedMonth: getCurrentMonthKey(),
-  view: 'dashboard', // 'dashboard' | 'sales' | 'team' | 'team-detail' | 'products' | 'settings'
-  selectedStaffName: null,
-  simulatedAchievementPct: null,
+  view: 'dashboard', // 'dashboard' | 'sales' | 'team' | 'products' | 'settings'
+  simulatedBolttechPct: null,
   lastEstimate: null,
   isSyncing: false,
   uiState: {
@@ -53,16 +52,19 @@ const appState = {
       staff: '',
       category: '',
       salesType: '',
-      status: 'valid'
+      status: 'eligible'
     },
     teamSortBy: 'estimatedIncentive',
     teamSortDir: 'desc',
+    selectedStaffSpotlight: null,
+    staffFullscreen: false,
+    staffChartMode: 'incentive',
+    staffTxCategory: 'all',
     selectedProductId: null,
     settingsTab: 'target'
   }
 };
 
-// DOM References
 const rootEl = document.getElementById('app-root');
 const monthSelectEl = document.getElementById('global-month-select');
 const syncBtnEl = document.getElementById('btn-global-sync');
@@ -112,6 +114,7 @@ function getAvailableMonths() {
 function getActiveConfig() {
   return store.getOrCreateMonthConfig(appState.selectedMonth, {
     defaultStoreTarget: appState.bundle?.storeTarget || 10403947000,
+    defaultBolttechTarget: appState.bundle?.bolttechTarget || 244149000,
     defaultTeamMembers: appState.bundle?.staff || []
   });
 }
@@ -126,9 +129,8 @@ function populateMonthSelect() {
 }
 
 function updateNavActiveState() {
-  const navKey = appState.view === 'team-detail' ? 'team' : appState.view;
   document.querySelectorAll('.nav-link[data-view]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.view === navKey);
+    btn.classList.toggle('active', btn.dataset.view === appState.view);
   });
 }
 
@@ -168,7 +170,7 @@ function render() {
     monthKey: appState.selectedMonth,
     transactions: combinedTx,
     config,
-    simulatedAchievementPct: appState.simulatedAchievementPct
+    simulatedBolttechPct: appState.simulatedBolttechPct
   });
   appState.lastEstimate = estimate;
 
@@ -178,6 +180,7 @@ function render() {
     syncedAt: appState.bundle.syncedAt,
     syncMode: appState.bundle.syncMode,
     defaultStoreTarget: appState.bundle.storeTarget,
+    defaultBolttechTarget: appState.bundle.bolttechTarget,
     totalRows: appState.bundle.transactions.length,
     staffCount: appState.bundle.staff.length
   };
@@ -188,14 +191,16 @@ function render() {
 
   const availableMonths = getAvailableMonths();
 
+  // Manage body scroll lock for 1-screen fullscreen staff mode
+  const isFs = appState.view === 'team' && Boolean(appState.uiState.staffFullscreen && appState.uiState.selectedStaffSpotlight);
+  document.body.classList.toggle('fullscreen-lock', isFs);
+
   if (appState.view === 'dashboard') {
     rootEl.innerHTML = renderDashboardView({ estimate, config, uiState: appState.uiState, sheetMeta });
   } else if (appState.view === 'sales') {
     rootEl.innerHTML = renderSalesView({ estimate, config, uiState: appState.uiState });
   } else if (appState.view === 'team') {
     rootEl.innerHTML = renderTeamSummaryView({ estimate, uiState: appState.uiState });
-  } else if (appState.view === 'team-detail') {
-    rootEl.innerHTML = renderMemberDetailView({ estimate, staffName: appState.selectedStaffName });
   } else if (appState.view === 'products') {
     rootEl.innerHTML = renderProductsView({ estimate, config, uiState: appState.uiState });
   } else if (appState.view === 'settings') {
@@ -239,9 +244,9 @@ function openTransactionModal(existingTx = null) {
             <input id="tx-date" name="date" type="date" class="input" required value="${escapeHtml(defaultDate)}" />
           </div>
           <div class="field">
-            <label for="tx-staff">Nama Sales / Anggota Tim *</label>
+            <label for="tx-staff">Nama Staff *</label>
             <select id="tx-staff" name="staffName" class="select" required>
-              <option value="">Pilih anggota tim…</option>
+              <option value="">Pilih staff…</option>
               ${staffOptions.map((s) => `<option value="${escapeHtml(s)}" ${existingTx?.staffName === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
             </select>
           </div>
@@ -250,7 +255,7 @@ function openTransactionModal(existingTx = null) {
         <div class="form-grid-2">
           <div class="field">
             <label for="tx-product">Nama Produk *</label>
-            <input id="tx-product" name="productName" class="input" required placeholder="Contoh: iPhone 16 Pro 256GB" value="${escapeHtml(existingTx?.productName || '')}" />
+            <input id="tx-product" name="productName" class="input" required placeholder="Contoh: iPhone 16 Pro 256GB / Tecprotec" value="${escapeHtml(existingTx?.productName || '')}" />
           </div>
           <div class="field">
             <label for="tx-category">Kategori Produk *</label>
@@ -270,11 +275,11 @@ function openTransactionModal(existingTx = null) {
             </select>
           </div>
           <div class="field">
-            <label for="tx-rule">Rule Produk Insentif (Opsional / Otomatis)</label>
+            <label for="tx-rule">Rule Produk (Otomatis)</label>
             <select id="tx-rule" name="productId" class="select">
-              <option value="">Cocokkan otomatis berdasarkan kategori/nama</option>
+              <option value="">Cocokkan otomatis berdasarkan kategori</option>
               ${(config.products || []).map((p) =>
-                `<option value="${escapeHtml(p.id)}" ${existingTx?.productId === p.id ? 'selected' : ''}>${escapeHtml(p.name)} (${p.basis === 'unit' ? 'Rp/unit' : '% nilai'})</option>`
+                `<option value="${escapeHtml(p.id)}" ${existingTx?.productId === p.id ? 'selected' : ''}>${escapeHtml(p.name)} (${p.basis === 'unit' ? 'Rp/unit' : '% revenue'})</option>`
               ).join('')}
             </select>
           </div>
@@ -320,7 +325,7 @@ function openTransactionModal(existingTx = null) {
     const tier = appState.lastEstimate?.summary.activeTier;
     const rate = rule && tier ? rule.rates?.[previewTx.salesTypeId]?.[tier.id] : null;
     let est = 0;
-    let formula = 'Lengkapi nilai transaksi & pastikan rate produk tersedia.';
+    let formula = 'Pilih kategori produk aktif & masukkan qty/nilai transaksi.';
     if (rule && tier && rate !== null && rate !== undefined && rate !== '') {
       const rNum = Number(rate);
       if (rule.basis === 'unit') {
@@ -335,11 +340,14 @@ function openTransactionModal(existingTx = null) {
     if (box) {
       box.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
-          <span style="font-size:12px;font-weight:600;color:var(--text-secondary);">Pratinjau Estimasi Insentif (Tier: ${escapeHtml(tier?.label || '-')})</span>
+          <span style="font-size:12px;font-weight:600;color:var(--text-secondary);">Pratinjau Estimasi Insentif Staff</span>
           <strong class="tabular" style="font-size:16px;color:var(--accent);">${formatIDR(est)}</strong>
         </div>
         <div class="formula-code">${escapeHtml(formula)}</div>
-        <div style="font-size:11.5px;color:var(--text-tertiary);">Rule cocok: <strong>${escapeHtml(rule?.name || 'Belum dipetakan')}</strong></div>
+        <div style="font-size:11.5px;color:var(--text-tertiary);">
+          Rule: <strong>${escapeHtml(rule?.name || 'Non-Insentif')}</strong>
+          ${rule?.usesStoreTier ? ` · Tier Bolttech Toko: <strong>${escapeHtml(tier?.label || '-')}</strong>` : ''}
+        </div>
       `;
     }
   };
@@ -354,7 +362,7 @@ function openTransactionModal(existingTx = null) {
     const date = String(fd.get('date') || '').trim();
     const staffName = String(fd.get('staffName') || '').trim();
     const productName = String(fd.get('productName') || '').trim();
-    const category = String(fd.get('category') || 'Lainnya').trim();
+    const category = String(fd.get('category') || 'iPhone').trim();
     const productId = String(fd.get('productId') || '').trim() || null;
     const salesTypeId = String(fd.get('salesTypeId') || 'reguler').trim();
     const quantity = Number(fd.get('quantity'));
@@ -381,7 +389,7 @@ function openTransactionModal(existingTx = null) {
         status: 'valid',
         deleted: false
       });
-      showToast('Transaksi berhasil diperbarui dan estimasi insentif dihitung ulang.');
+      showToast('Transaksi berhasil diperbarui dan estimasi insentif staff dihitung ulang.');
     } else {
       store.addManualTransaction({
         date,
@@ -397,10 +405,8 @@ function openTransactionModal(existingTx = null) {
         notes
       });
       const txMonth = date.slice(0, 7);
-      if (txMonth !== appState.selectedMonth) {
-        appState.selectedMonth = txMonth;
-      }
-      showToast('Transaksi berhasil ditambahkan dan langsung memperbarui dashboard.');
+      if (txMonth !== appState.selectedMonth) appState.selectedMonth = txMonth;
+      showToast('Transaksi berhasil ditambahkan.');
     }
 
     closeModal();
@@ -419,7 +425,7 @@ function openFormulaModal(tx) {
     <div class="modal-body">
       <div class="preview-box">
         <div style="display:flex;justify-content:space-between;align-items:center;">
-          <span class="badge badge-accent">Estimasi Insentif Transaksi</span>
+          <span class="badge badge-accent">Estimasi Insentif Staff</span>
           <strong class="tabular" style="font-size:20px;color:var(--accent);">${formatIDR(tx.estimatedIncentive)}</strong>
         </div>
         <div class="formula-code" style="margin-top:6px;">${escapeHtml(t.formulaText)}</div>
@@ -431,26 +437,27 @@ function openFormulaModal(tx) {
           <strong class="tabular">${escapeHtml(formatDateID(tx.date))} · ${escapeHtml(tx.posNumber || 'Manual')}</strong>
         </div>
         <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border-hairline);">
-          <span style="color:var(--text-secondary)">Anggota Tim</span>
+          <span style="color:var(--text-secondary)">Staff</span>
           <strong>${escapeHtml(tx.staffName)}</strong>
         </div>
         <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border-hairline);">
-          <span style="color:var(--text-secondary)">Produk &amp; Rule Cocok</span>
-          <strong style="text-align:right;">${escapeHtml(tx.productName)}<br/><span style="font-size:11.5px;color:var(--text-tertiary);font-weight:500;">Rule: ${escapeHtml(t.productRuleName)}</span></strong>
+          <span style="color:var(--text-secondary)">Produk &amp; Kategori</span>
+          <strong style="text-align:right;">${escapeHtml(tx.productName)}<br/><span style="font-size:11.5px;color:var(--text-tertiary);font-weight:500;">${escapeHtml(t.productRuleName)}</span></strong>
         </div>
         <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border-hairline);">
           <span style="color:var(--text-secondary)">Tipe Penjualan</span>
           <strong>${escapeHtml(t.salesTypeName)}</strong>
         </div>
-        <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border-hairline);">
-          <span style="color:var(--text-secondary)">Pencapaian Target Toko</span>
-          <strong class="tabular">${formatPercent(t.storeAchievementPct, 2)} (${escapeHtml(t.activeTierLabel)})</strong>
-        </div>
+        ${t.usesStoreTier
+          ? `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border-hairline);">
+               <span style="color:var(--text-secondary)">Pencapaian Bolttech Toko</span>
+               <strong class="tabular">${formatPercent(t.bolttechAchievementPct, 2)} (${escapeHtml(t.activeTierLabel)})</strong>
+             </div>`
+          : ''}
         <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border-hairline);">
           <span style="color:var(--text-secondary)">Basis &amp; Rate Digunakan</span>
-          <strong class="tabular">${t.basis === 'unit' ? 'Jumlah Unit' : 'Nilai Penjualan'} · ${escapeHtml(t.rateDisplay)}</strong>
+          <strong class="tabular">${t.basis === 'unit' ? 'Per Unit (Rp)' : 'By Revenue (%)'} · ${escapeHtml(t.rateDisplay)}</strong>
         </div>
-        ${t.warning ? `<div class="alert-banner warning" style="margin:6px 0 0;">${escapeHtml(t.warning)}</div>` : ''}
       </div>
     </div>
     <div class="modal-footer">
@@ -463,14 +470,14 @@ function openAddProductModal() {
   const config = getActiveConfig();
   openModal(`
     <div class="modal-header">
-      <h2 class="modal-title">Tambah Produk &amp; Rule Insentif</h2>
+      <h2 class="modal-title">Tambah Produk Insentif</h2>
       <button class="modal-close" data-action="close-modal" aria-label="Tutup">×</button>
     </div>
     <form id="add-product-form">
       <div class="modal-body">
         <div class="field">
           <label for="np-name">Nama Produk / Kelompok *</label>
-          <input id="np-name" name="name" class="input" required placeholder="Contoh: iPhone 17 Series" />
+          <input id="np-name" name="name" class="input" required placeholder="Contoh: Operator / Produk Tambahan" />
         </div>
         <div class="form-grid-2">
           <div class="field">
@@ -482,19 +489,19 @@ function openAddProductModal() {
           <div class="field">
             <label for="np-basis">Basis Perhitungan *</label>
             <select id="np-basis" name="basis" class="select">
-              <option value="revenue">Persentase Nilai Penjualan (%)</option>
-              <option value="unit">Nominal per Unit (Rp / unit)</option>
+              <option value="unit">Per Unit — Nominal Rupiah (Rp / unit)</option>
+              <option value="revenue">By Revenue — Persentase (%)</option>
             </select>
           </div>
         </div>
         <div class="form-grid-2">
           <div class="field">
-            <label for="np-base">Rate Dasar (% atau Rp/unit) *</label>
-            <input id="np-base" name="baseRate" type="number" min="0" step="0.01" class="input tabular" required value="0.5" />
+            <label for="np-base">Nominal (Rp/unit) atau Persentase (%) *</label>
+            <input id="np-base" name="baseRate" type="number" min="0" step="0.1" class="input tabular" required value="10000" />
           </div>
           <div class="field">
             <label for="np-kw">Kata Kunci Pencocokan (Opsional)</label>
-            <input id="np-kw" name="keywords" class="input" placeholder="iphone 17, air" />
+            <input id="np-kw" name="keywords" class="input" placeholder="kata kunci, pisahkan koma" />
           </div>
         </div>
       </div>
@@ -509,8 +516,8 @@ function openAddProductModal() {
     e.preventDefault();
     const fd = new FormData(e.target);
     const name = String(fd.get('name') || '').trim();
-    const category = String(fd.get('category') || 'Lainnya');
-    const basis = String(fd.get('basis') || 'revenue');
+    const category = String(fd.get('category') || 'Aksesoris');
+    const basis = String(fd.get('basis') || 'unit');
     const baseRate = Math.max(0, Number(fd.get('baseRate')) || 0);
     const keywords = String(fd.get('keywords') || '').split(',').map((s) => s.trim()).filter(Boolean);
     const id = `prod_${Date.now()}`;
@@ -520,17 +527,17 @@ function openAddProductModal() {
       for (const st of cfg.salesTypes) {
         rates[st.id] = {};
         for (const t of cfg.tiers) {
-          const mult = t.suggestedMultiplier ?? 1;
-          const val = baseRate * mult;
-          rates[st.id][t.id] = basis === 'unit' ? Math.round(val) : Number(val.toFixed(3));
+          rates[st.id][t.id] = baseRate;
         }
       }
       cfg.products.push({
         id,
         name,
         category,
+        group: category,
         basis,
         baseRate,
+        usesStoreTier: false,
         active: true,
         matchCategories: [category],
         matchKeywords: keywords,
@@ -579,20 +586,18 @@ function openAddSalesTypeModal() {
 
     store.updateMonthConfig(appState.selectedMonth, (cfg) => {
       cfg.salesTypes.push({ id, name, description, active: true });
-      // Seed new sales type rates across all products using each product's baseRate
       for (const p of cfg.products) {
         if (!p.rates) p.rates = {};
         p.rates[id] = {};
         for (const t of cfg.tiers) {
-          const val = (p.baseRate || 0) * (t.suggestedMultiplier ?? 1);
-          p.rates[id][t.id] = p.basis === 'unit' ? Math.round(val) : Number(val.toFixed(3));
+          p.rates[id][t.id] = p.rates.reguler?.[t.id] ?? p.baseRate ?? 0;
         }
       }
       return cfg;
     });
 
     closeModal();
-    showToast(`Tipe penjualan "${name}" berhasil ditambahkan ke semua matriks produk.`);
+    showToast(`Tipe penjualan "${name}" berhasil ditambahkan.`);
     render();
   });
 }
@@ -600,14 +605,14 @@ function openAddSalesTypeModal() {
 function openAddStaffModal() {
   openModal(`
     <div class="modal-header">
-      <h2 class="modal-title">Tambah Anggota Tim</h2>
+      <h2 class="modal-title">Tambah Anggota Staff</h2>
       <button class="modal-close" data-action="close-modal" aria-label="Tutup">×</button>
     </div>
     <form id="add-staff-form">
       <div class="modal-body">
         <div class="field">
           <label for="sf-name">Nama Lengkap *</label>
-          <input id="sf-name" name="name" class="input" required placeholder="Nama anggota tim" />
+          <input id="sf-name" name="name" class="input" required placeholder="Nama staff" />
         </div>
         <div class="form-grid-2">
           <div class="field">
@@ -622,7 +627,7 @@ function openAddStaffModal() {
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button>
-        <button type="submit" class="btn btn-primary">Tambah Anggota</button>
+        <button type="submit" class="btn btn-primary">Tambah Staff</button>
       </div>
     </form>
   `);
@@ -648,7 +653,7 @@ function openAddStaffModal() {
     });
 
     closeModal();
-    showToast(`Anggota tim "${name}" berhasil ditambahkan.`);
+    showToast(`Staff "${name}" berhasil ditambahkan.`);
     render();
   });
 }
@@ -659,7 +664,7 @@ function exportFilteredSalesCSV() {
   const est = appState.lastEstimate;
   if (!est) return;
   const rows = filterTransactions(est.allMonthTransactions, appState.uiState.salesFilters);
-  const header = ['Tanggal', 'POS / Ref', 'Anggota Tim', 'Produk', 'Kategori', 'Tipe Penjualan', 'Qty', 'Nilai Penjualan (IDR)', 'Tier Toko', 'Rate', 'Estimasi Insentif (IDR)', 'Status', 'Rumus', 'Catatan'];
+  const header = ['Tanggal', 'POS / Ref', 'Staff', 'Produk', 'Kategori', 'Tipe Penjualan', 'Qty', 'Nilai Penjualan (IDR)', 'Rate', 'Estimasi Insentif Staff (IDR)', 'Status', 'Rumus', 'Catatan'];
   const lines = [
     header.map(csvEscape).join(','),
     ...rows.map((tx) => [
@@ -671,10 +676,9 @@ function exportFilteredSalesCSV() {
       tx.salesTypeName || tx.salesTypeId,
       tx.quantity,
       tx.resolvedAmount,
-      tx.trace?.activeTierLabel || '-',
       tx.trace?.rateDisplay || '-',
       Math.round(tx.estimatedIncentive || 0),
-      tx.deleted ? 'Dihapus' : (tx.status === 'valid' ? 'Valid' : 'Dibatalkan'),
+      tx.deleted ? 'Dihapus' : (tx.status === 'valid' ? (tx.eligible ? 'Insentif Aktif' : 'Non-Insentif') : 'Dibatalkan'),
       tx.trace?.formulaText || '-',
       tx.notes || ''
     ].map(csvEscape).join(','))
@@ -686,7 +690,7 @@ function exportFilteredSalesCSV() {
 function exportTeamSummaryCSV() {
   const est = appState.lastEstimate;
   if (!est) return;
-  const header = ['Anggota Tim', 'NIK', 'Posisi', 'Total Penjualan (IDR)', 'Jumlah Transaksi', 'Total Unit', 'Kontribusi Toko (%)', 'Tier Toko Aktif', 'Estimasi Insentif (IDR)'];
+  const header = ['Staff', 'NIK', 'Posisi', 'Total Penjualan (IDR)', 'Insentif Core (IDR)', 'Insentif Aksesoris (IDR)', 'Insentif Bolttech (IDR)', 'Tier Bolttech Toko', 'Estimasi Insentif Pribadi (IDR)'];
   const lines = [
     header.map(csvEscape).join(','),
     ...est.teamSummary.map((m) => [
@@ -694,35 +698,34 @@ function exportTeamSummaryCSV() {
       m.nik,
       m.position,
       Math.round(m.totalSales),
-      m.transactionCount,
-      m.unitsSold,
-      m.contributionPct.toFixed(2),
+      Math.round(m.coreIncentive),
+      Math.round(m.aksesorisIncentive),
+      Math.round(m.bolttechIncentive),
       est.summary.activeTier?.label || '-',
       Math.round(m.estimatedIncentive)
     ].map(csvEscape).join(','))
   ];
-  downloadFile(`summary-insentif-tim-${est.monthKey}.csv`, '\uFEFF' + lines.join('\n'));
-  showToast('Summary insentif tim berhasil diexport ke CSV.');
+  downloadFile(`estimasi-insentif-per-staff-${est.monthKey}.csv`, '\uFEFF' + lines.join('\n'));
+  showToast('Estimasi insentif per staff berhasil diexport ke CSV.');
 }
 
 function exportMemberDetailCSV(staffName) {
   const est = appState.lastEstimate;
   const member = est?.teamSummary.find((m) => m.staffName === staffName);
   if (!member) return;
-  const header = ['Tanggal', 'POS / Ref', 'Produk', 'Rule Produk', 'Kategori', 'Tipe Penjualan', 'Qty', 'Nilai Penjualan (IDR)', 'Rate', 'Tier', 'Rumus', 'Estimasi Insentif (IDR)'];
+  const header = ['Tanggal', 'POS / Ref', 'Produk', 'Kategori', 'Tipe Penjualan', 'Qty', 'Nilai Penjualan (IDR)', 'Rate', 'Rumus', 'Estimasi Insentif (IDR)'];
+  const eligible = member.transactions.filter((tx) => tx.eligible);
   const lines = [
     header.map(csvEscape).join(','),
-    ...member.transactions.map((tx) => [
+    ...eligible.map((tx) => [
       tx.date,
       tx.posNumber || 'Manual',
       tx.productName,
-      tx.trace.productRuleName,
-      tx.category,
+      tx.trace.productCategory,
       tx.trace.salesTypeName,
       tx.quantity,
       Math.round(tx.resolvedAmount),
       tx.trace.rateDisplay,
-      tx.trace.activeTierLabel,
       tx.trace.formulaText,
       Math.round(tx.estimatedIncentive)
     ].map(csvEscape).join(','))
@@ -755,9 +758,9 @@ async function handleImportTxFile(file) {
         const row = matrix[r];
         if (!row || row.every((c) => !c)) continue;
         const isoDate = parseSheetDate(col(row, ['tanggal', 'date', 'order date'])) || `${appState.selectedMonth}-01`;
-        const staffName = col(row, ['anggota tim', 'nama sales', 'sales', 'staff', 'ero']);
+        const staffName = col(row, ['staff', 'anggota tim', 'nama sales', 'sales', 'ero']);
         const productName = col(row, ['produk', 'nama produk', 'product', 'article desc']);
-        const category = col(row, ['kategori', 'category', 'cat apple']) || 'Lainnya';
+        const category = col(row, ['kategori', 'category', 'cat apple']) || 'Aksesoris';
         const stRaw = col(row, ['tipe penjualan', 'sales type', 'tipe']).toLowerCase();
         const salesTypeId = stRaw.includes('financ') || stRaw.includes('cicil') ? 'financing'
           : stRaw.includes('bundl') ? 'bundling'
@@ -788,10 +791,7 @@ async function loadInitialData() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const payload = await res.json();
     appState.bundle = extractSheetBundle(payload);
-
-    // Default to current running month; if current month has no data yet, still keep current month selectable
-    const todayMonth = getCurrentMonthKey();
-    appState.selectedMonth = todayMonth;
+    appState.selectedMonth = getCurrentMonthKey();
     render();
   } catch (err) {
     console.error('Gagal memuat data/sheets.json:', err);
@@ -816,13 +816,12 @@ async function syncFromGoogleSheets() {
     appState.bundle = extractSheetBundle(livePayload);
     showToast(`Berhasil sinkronisasi live dari Google Sheets Dashboard 2 (${formatNumber(appState.bundle.transactions.length)} baris).`);
   } catch {
-    // Fallback to reloading snapshot data/sheets.json (useful when running offline or behind strict CORS)
     try {
       const res = await fetch(`data/sheets.json?t=${Date.now()}`, { cache: 'no-store' });
       if (!res.ok) throw new Error('Snapshot tidak tersedia');
       const snap = await res.json();
       appState.bundle = extractSheetBundle(snap);
-      showToast('Data diperbarui dari snapshot terbaru Dashboard 2 (auto-sync berkala via GitHub Actions).');
+      showToast('Data diperbarui dari snapshot terbaru Dashboard 2.');
     } catch (err2) {
       showToast(`Sinkronisasi gagal: ${err2.message}`, { error: true });
     }
@@ -838,6 +837,9 @@ async function syncFromGoogleSheets() {
 
 function setView(nextView) {
   appState.view = nextView;
+  if (nextView !== 'team') {
+    appState.uiState.staffFullscreen = false;
+  }
   window.scrollTo({ top: 0, behavior: 'smooth' });
   render();
 }
@@ -858,24 +860,49 @@ document.addEventListener('click', (e) => {
     case 'close-modal':
       closeModal();
       break;
-    case 'simulate-tier': {
+    case 'simulate-bolttech-tier': {
       const pct = Number(actionEl.dataset.pct);
-      appState.simulatedAchievementPct = appState.simulatedAchievementPct === pct ? null : pct;
+      appState.simulatedBolttechPct = appState.simulatedBolttechPct === pct ? null : pct;
       render();
       break;
     }
     case 'reset-simulation':
-      appState.simulatedAchievementPct = null;
+      appState.simulatedBolttechPct = null;
       render();
       break;
     case 'set-trend-mode':
       appState.uiState.trendMode = actionEl.dataset.mode;
       render();
       break;
-    case 'open-member':
-      appState.selectedStaffName = actionEl.dataset.staff;
-      appState.view = 'team-detail';
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    case 'select-staff-spotlight':
+      appState.view = 'team';
+      appState.uiState.selectedStaffSpotlight = actionEl.dataset.staff;
+      appState.uiState.staffTxCategory = 'all';
+      render();
+      break;
+    case 'select-staff-overview':
+      appState.view = 'team';
+      appState.uiState.selectedStaffSpotlight = null;
+      appState.uiState.staffFullscreen = false;
+      render();
+      break;
+    case 'open-staff-fullscreen':
+      appState.view = 'team';
+      appState.uiState.selectedStaffSpotlight = actionEl.dataset.staff;
+      appState.uiState.staffFullscreen = true;
+      appState.uiState.staffTxCategory = 'all';
+      render();
+      break;
+    case 'toggle-staff-fullscreen':
+      appState.uiState.staffFullscreen = !appState.uiState.staffFullscreen;
+      render();
+      break;
+    case 'set-staff-chart-mode':
+      appState.uiState.staffChartMode = actionEl.dataset.mode;
+      render();
+      break;
+    case 'set-staff-tx-cat':
+      appState.uiState.staffTxCategory = actionEl.dataset.cat;
       render();
       break;
     case 'open-tx-modal':
@@ -889,7 +916,7 @@ document.addEventListener('click', (e) => {
     case 'delete-tx': {
       const id = actionEl.dataset.txId;
       const isSynced = actionEl.dataset.synced === 'true';
-      if (confirm('Hapus / batalkan transaksi ini? Transaksi yang dihapus tidak akan dihitung dalam target maupun insentif.')) {
+      if (confirm('Hapus / batalkan transaksi ini? Transaksi yang dihapus tidak akan dihitung.')) {
         store.deleteTransaction(id, isSynced);
         showToast('Transaksi dihapus dan dikecualikan dari perhitungan.');
         render();
@@ -900,7 +927,7 @@ document.addEventListener('click', (e) => {
       const id = actionEl.dataset.txId;
       const isSynced = actionEl.dataset.synced === 'true';
       store.restoreTransaction(id, isSynced);
-      showToast('Transaksi dipulihkan dan kembali dihitung.');
+      showToast('Transaksi dipulihkan.');
       render();
       break;
     }
@@ -915,7 +942,7 @@ document.addEventListener('click', (e) => {
       render();
       break;
     case 'reset-sales-filters':
-      appState.uiState.salesFilters = { search: '', dateFrom: '', dateTo: '', staff: '', category: '', salesType: '', status: 'valid' };
+      appState.uiState.salesFilters = { search: '', dateFrom: '', dateTo: '', staff: '', category: '', salesType: '', status: 'eligible' };
       appState.uiState.salesPage = 1;
       render();
       break;
@@ -998,14 +1025,12 @@ document.addEventListener('click', (e) => {
         for (const st of cfg.salesTypes) {
           if (!p.rates[st.id]) p.rates[st.id] = {};
           for (const t of cfg.tiers) {
-            const mult = t.suggestedMultiplier ?? 1;
-            const v = base * mult;
-            p.rates[st.id][t.id] = p.basis === 'unit' ? Math.round(v / 500) * 500 : Number(v.toFixed(3));
+            p.rates[st.id][t.id] = p.usesStoreTier ? (t.defaultBolttechRate ?? base) : base;
           }
         }
         return cfg;
       });
-      showToast('Seluruh sel matriks diisi otomatis dari rate dasar & pengali tier.');
+      showToast('Seluruh sel matriks produk diperbarui.');
       render();
       break;
     }
@@ -1015,14 +1040,14 @@ document.addEventListener('click', (e) => {
       break;
     case 'switch-month':
       appState.selectedMonth = actionEl.dataset.month;
-      appState.simulatedAchievementPct = null;
+      appState.simulatedBolttechPct = null;
       appState.uiState.salesPage = 1;
       render();
       break;
     case 'copy-config-from-month': {
       const srcMonth = actionEl.dataset.sourceMonth;
       const srcCfg = store.state.monthConfigs[srcMonth];
-      if (srcCfg && confirm(`Salin target, tier, dan matriks rate dari ${formatMonthID(srcMonth)} ke ${formatMonthID(appState.selectedMonth)}?`)) {
+      if (srcCfg && confirm(`Salin konfigurasi dari ${formatMonthID(srcMonth)} ke ${formatMonthID(appState.selectedMonth)}?`)) {
         store.updateMonthConfig(appState.selectedMonth, () => structuredClone(srcCfg));
         showToast(`Konfigurasi berhasil disalin dari ${formatMonthID(srcMonth)}.`);
         render();
@@ -1036,14 +1061,13 @@ document.addEventListener('click', (e) => {
       store.updateMonthConfig(appState.selectedMonth, (cfg) => {
         const sorted = sortTiers(cfg.tiers);
         const last = sorted[sorted.length - 1];
-        const newMin = last ? (last.maxPct !== null ? Number(last.maxPct) : Number(last.minPct) + 10) : 0;
+        const newMin = last ? (last.maxPct !== null ? Number(last.maxPct) : Number(last.minPct) + 15) : 0;
         if (last && last.maxPct === null) {
           last.maxPct = newMin;
-          last.label = `${last.minPct}% – ${(newMin - 0.01).toFixed(2).replace('.', ',')}%`;
+          last.label = `${last.minPct}% – ${(newMin - 0.1).toFixed(1).replace('.', ',')}%`;
         }
         const id = `tier_${Date.now()}`;
-        cfg.tiers.push({ id, label: `${newMin}% ke atas`, minPct: newMin, maxPct: null, suggestedMultiplier: 1.3 });
-        // Seed new tier column across all products
+        cfg.tiers.push({ id, label: `${newMin}% – 999,9%`, minPct: newMin, maxPct: null, defaultBolttechRate: 10 });
         for (const p of cfg.products) {
           for (const st of cfg.salesTypes) {
             if (!p.rates[st.id]) p.rates[st.id] = {};
@@ -1053,7 +1077,7 @@ document.addEventListener('click', (e) => {
         }
         return cfg;
       });
-      showToast('Tier pencapaian baru ditambahkan.');
+      showToast('Tier Bolttech baru ditambahkan.');
       render();
       break;
     }
@@ -1064,7 +1088,7 @@ document.addEventListener('click', (e) => {
         cfg.tiers = cfg.tiers.filter((t) => t.id !== tid);
         return cfg;
       });
-      showToast('Tier dihapus. Periksa batas rentang agar tidak ada celah.');
+      showToast('Tier dihapus.');
       render();
       break;
     }
@@ -1123,12 +1147,12 @@ document.addEventListener('click', (e) => {
     }
     case 'delete-staff': {
       const sid = actionEl.dataset.id;
-      if (confirm('Hapus anggota tim ini dari daftar periode berjalan?')) {
+      if (confirm('Hapus staff ini dari daftar periode berjalan?')) {
         store.updateMonthConfig(appState.selectedMonth, (cfg) => {
           cfg.teamMembers = cfg.teamMembers.filter((x) => x.id !== sid);
           return cfg;
         });
-        showToast('Anggota tim dihapus.');
+        showToast('Staff dihapus.');
         render();
       }
       break;
@@ -1142,9 +1166,10 @@ document.addEventListener('click', (e) => {
       importBackupInput.click();
       break;
     case 'reset-month-config':
-      if (confirm(`Reset pengaturan bulan ${formatMonthID(appState.selectedMonth)} ke template awal Dashboard 2?`)) {
+      if (confirm(`Reset pengaturan bulan ${formatMonthID(appState.selectedMonth)} ke standar 5 produk & 4 tier Bolttech?`)) {
         store.resetMonthConfig(appState.selectedMonth, {
           defaultStoreTarget: appState.bundle?.storeTarget || 10403947000,
+          defaultBolttechTarget: appState.bundle?.bolttechTarget || 244149000,
           defaultTeamMembers: appState.bundle?.staff || []
         });
         showToast('Konfigurasi bulan ini dikembalikan ke default.');
@@ -1152,9 +1177,9 @@ document.addEventListener('click', (e) => {
       }
       break;
     case 'reset-all-local':
-      if (confirm('Hapus seluruh konfigurasi tersimpan, override, dan transaksi manual di browser ini? Data asli di Google Sheets tidak berubah.')) {
+      if (confirm('Hapus seluruh konfigurasi tersimpan, override, dan transaksi manual di browser ini?')) {
         store.clearAllLocalOverrides();
-        appState.simulatedAchievementPct = null;
+        appState.simulatedBolttechPct = null;
         showToast('Semua data lokal dibersihkan.');
         render();
       }
@@ -1162,7 +1187,7 @@ document.addEventListener('click', (e) => {
   }
 });
 
-// Input & Change Delegation for Filters and Inline Settings/Matrix Editing
+// Input & Change Delegation
 document.addEventListener('change', (e) => {
   const target = e.target;
 
@@ -1189,6 +1214,23 @@ document.addEventListener('change', (e) => {
       }
       return cfg;
     });
+    render();
+  } else if (action === 'edit-bolttech-tier-rate') {
+    const { tierId } = target.dataset;
+    const val = Math.max(0, Number(target.value) || 0);
+    store.updateMonthConfig(appState.selectedMonth, (cfg) => {
+      const t = cfg.tiers.find((x) => x.id === tierId);
+      if (t) t.defaultBolttechRate = val;
+      const bolt = cfg.products.find((p) => p.id === 'prod_bolttech');
+      if (bolt) {
+        for (const st of cfg.salesTypes) {
+          if (!bolt.rates[st.id]) bolt.rates[st.id] = {};
+          bolt.rates[st.id][tierId] = val;
+        }
+      }
+      return cfg;
+    });
+    showToast('Rate Bolttech pada tier diperbarui.');
     render();
   } else if (action === 'edit-product-field') {
     const { productId, field } = target.dataset;
@@ -1219,6 +1261,14 @@ document.addEventListener('change', (e) => {
     });
     showToast('Target penjualan toko diperbarui.');
     render();
+  } else if (action === 'edit-bolttech-target') {
+    const val = Math.max(0, Number(target.value) || 0);
+    store.updateMonthConfig(appState.selectedMonth, (cfg) => {
+      cfg.bolttechTarget = val;
+      return cfg;
+    });
+    showToast('Target Bolttech toko diperbarui.');
+    render();
   } else if (action === 'edit-sales-basis') {
     store.updateMonthConfig(appState.selectedMonth, (cfg) => {
       cfg.salesValueBasis = target.value === 'SRP' ? 'SRP' : 'Gross';
@@ -1231,20 +1281,16 @@ document.addEventListener('change', (e) => {
     store.updateMonthConfig(appState.selectedMonth, (cfg) => {
       const t = cfg.tiers.find((x) => x.id === tierId);
       if (!t) return cfg;
-      if (field === 'label') {
-        t.label = target.value;
-      } else if (field === 'minPct') {
-        t.minPct = Math.max(0, Number(target.value) || 0);
-      } else if (field === 'maxPct') {
-        t.maxPct = target.value.trim() === '' ? null : Number(target.value);
-      }
+      if (field === 'label') t.label = target.value;
+      else if (field === 'minPct') t.minPct = Math.max(0, Number(target.value) || 0);
+      else if (field === 'maxPct') t.maxPct = target.value.trim() === '' ? null : Number(target.value);
       return cfg;
     });
     render();
   }
 });
 
-// Debounced live search on Sales Data search box
+// Debounced live search on Sales Data
 let searchTimer = null;
 document.addEventListener('input', (e) => {
   if (e.target.dataset.filter === 'search') {
@@ -1263,10 +1309,10 @@ document.addEventListener('input', (e) => {
   }
 });
 
-// Top Navigation & Global Controls
+// Global controls
 monthSelectEl.addEventListener('change', (e) => {
   appState.selectedMonth = e.target.value;
-  appState.simulatedAchievementPct = null;
+  appState.simulatedBolttechPct = null;
   appState.uiState.salesPage = 1;
   render();
 });
@@ -1277,8 +1323,16 @@ document.getElementById('brand-home').addEventListener('click', () => setView('d
 modalBackdropEl.addEventListener('click', (e) => {
   if (e.target === modalBackdropEl) closeModal();
 });
+
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && modalBackdropEl.classList.contains('open')) closeModal();
+  if (e.key === 'Escape') {
+    if (modalBackdropEl.classList.contains('open')) {
+      closeModal();
+    } else if (appState.uiState.staffFullscreen) {
+      appState.uiState.staffFullscreen = false;
+      render();
+    }
+  }
 });
 
 importTxInput.addEventListener('change', (e) => handleImportTxFile(e.target.files?.[0]));
@@ -1327,5 +1381,4 @@ document.addEventListener('mousemove', (e) => {
 
 document.addEventListener('mouseleave', () => tooltipEl.classList.remove('visible'));
 
-// Boot application
 loadInitialData();

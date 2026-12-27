@@ -1,59 +1,39 @@
-# Sales Incentive Estimator — iBox Team Performance
+# Sales Incentive Estimator — iBox Staff Performance
 
-Website **Sales Incentive Estimator** bergaya minimalis profesional (terinspirasi estetika clean [apple.com](https://www.apple.com/)) untuk mencatat, memantau, dan menghitung **estimasi insentif tim penjualan secara otomatis dan real-time** berdasarkan pencapaian target toko per bulan berjalan.
+Website **Sales Incentive Estimator** bergaya minimalis profesional (terinspirasi estetika clean [apple.com](https://www.apple.com/)) untuk mencatat, memantau, dan menghitung **estimasi insentif masing-masing staff penjualan secara otomatis dan real-time**.
 
-Sumber data staff dan transaksi penjualan terhubung langsung ke Google Sheets **`Dashboard 2`** (`1oOqQJw0H3hk3Za1bTrgevljFBx2BGJWWjJXVZfJzZJQ`), dengan sinkronisasi otomatis setiap 30 menit melalui GitHub Actions serta tombol **Sync Sheets** langsung di aplikasi.
+Sumber data staff dan transaksi penjualan terhubung ke Google Sheets **`Dashboard 2`** (`1oOqQJw0H3hk3Za1bTrgevljFBx2BGJWWjJXVZfJzZJQ`) dengan auto-refresh berkala via GitHub Actions, serta foto profil resmi staff dari folder Google Drive **`Foto Staff`**.
 
-> **Catatan Penting:** Seluruh nilai insentif yang ditampilkan merupakan **estimasi** berdasarkan pencapaian target toko bulan berjalan, bukan nilai final pembayaran.
+> **Catatan Penting:** Seluruh nilai insentif ditampilkan **per masing-masing staff** (tanpa akumulasi insentif total toko) dan bersifat **estimasi**, bukan nilai final pembayaran.
+
+## Skema 5 Kategori Insentif Aktif (Seluruhnya Dapat Diedit di Pengaturan)
+
+| Kategori | Basis Perhitungan | Ketentuan Default |
+|---|---|---|
+| **iPhone** (Core) | Per Unit (Nominal Rp) | `Rp 8.000 / unit` |
+| **iPad** (Core) | Per Unit (Nominal Rp) | `Rp 8.000 / unit` |
+| **MacBook** (Core) | Per Unit (Nominal Rp) | `Rp 25.000 / unit` |
+| **Aksesoris** *(termasuk Apple Watch & aksesoris lainnya)* | By Revenue (%) | `1%` dari revenue penjualan staff |
+| **Bolttech** | By Revenue (%) mengikuti **Tier Pencapaian Bolttech Toko** | `0%–89,9%` → `1%` · `90%–99,9%` → `3%` · `100%–114,9%` → `5%` · `115%–999,9%` → `8%` |
+
+*Produk di luar 5 kategori di atas sementara dikecualikan dari estimasi insentif dan dapat ditambahkan kapan saja melalui halaman **Produk & Rate**.*
 
 ## Fitur Utama
 
-1. **Dashboard Utama**
-   - Ringkasan Total Sales bulan berjalan, Target Penjualan Toko, Persentase Pencapaian Target, Sisa Target / Surplus, Total Estimasi Insentif Tim, Jumlah Transaksi Valid, dan Total Unit Terjual.
-   - Progress bar pencapaian target toko lengkap dengan penanda tingkatan (tier) & fitur **Pratinjau / Simulasi Tier** tanpa mengubah data asli.
-   - Grafik SVG interaktif **Tren Penjualan Harian & Kumulatif vs Target**, **Estimasi Insentif per Anggota Tim**, dan **Kontribusi Kategori Produk**.
-2. **Data Penjualan**
-   - Tambah, edit, hapus/pulihkan transaksi, pencarian cepat, filter (tanggal, anggota tim, kategori, tipe penjualan, status valid/dibatalkan), serta **Import & Export CSV/JSON**.
-   - Transaksi retur/void (`RX...` atau qty negatif) otomatis ditandai sebagai *Dibatalkan / Retur* dan tidak dihitung dalam estimasi.
-   - Penelusuran **Rumus Perhitungan** pada setiap baris transaksi.
-3. **Produk, Tipe Penjualan & Matriks Rate Dinamis**
-   - Tidak ada persentase permanen di dalam kode. Admin dapat mengubah daftar produk, kategori, tipe penjualan (Reguler, Financing/Cicilan, Bundling, Trade-In, Click & Pick Up, atau tambah manual), basis perhitungan (`% Nilai Penjualan` atau `Rp / Unit`), status aktif/nonaktif, dan matriks rate per **Produk × Tipe Penjualan × Tier Target Toko**.
-4. **Sistem Perhitungan Berbasis Target Toko**
-   - Pencapaian Target (%) = `Total Penjualan Toko Valid ÷ Target Penjualan Toko × 100%`.
-   - Seluruh transaksi valid dalam bulan berjalan otomatis menggunakan tier pencapaian target toko terkini.
-   - Isolasi periode bulanan ketat: transaksi bulan lain tidak memengaruhi bulan berjalan, dan histori konfigurasi tiap bulan tersimpan terpisah.
-5. **Summary Insentif Tim & Detail Anggota**
-   - Tabel peringkat yang dapat diurutkan berdasarkan Estimasi Insentif, Total Penjualan, Transaksi, Unit, atau Kontribusi Toko.
-   - Klik anggota tim untuk membuka halaman detail berisi breakdown per produk, per tipe penjualan, dan seluruh transaksi beserta rate & rumus perhitungannya.
-6. **Pengaturan Admin & Validasi**
-   - Kelola target bulanan, rentang tier (dengan validasi celah/tumpang tindih otomatis), kategori, tipe penjualan, anggota tim, serta backup/restore JSON.
+1. **Dashboard Performa & Tier Bolttech Toko**
+   - Monitor pencapaian target Bolttech toko (`Revenue Bolttech Toko ÷ Target Bolttech Toko × 100%`) lengkap dengan progress bar & **Simulasi Tier Bolttech** (`1% / 3% / 5% / 8%`).
+   - Ringkasan penjualan toko, sisa target, unit Core terjual (iPhone, iPad, MacBook), tren harian, kontribusi 5 kategori, dan daftar estimasi insentif per staff (tanpa akumulasi total toko).
+2. **Halaman Insentif Staff (Foto Profil, Toggle per Staff, Mode 1 Layar Full & Grafik Interaktif)**
+   - Toggle cepat dengan foto profil asli untuk memilih masing-masing staff atau melihat ringkasan perbandingan antar staff.
+   - Tombol **1 Layar Full (`⛶`)** untuk menampilkan profil, foto, kartu 5 kategori, grafik interaktif (**Tren Insentif/Kumulatif/Penjualan Harian**, **Komposisi 5 Kategori**, dan **Simulasi 4 Tier Bolttech Pribadi**), serta rincian transaksi & rumus dalam 1 layar penuh.
+3. **Data Penjualan**
+   - Tambah, edit, hapus/pulihkan transaksi, pencarian, filter (termasuk filter khusus 5 kategori insentif), penelusuran rumus per transaksi, serta Import & Export CSV/JSON.
+4. **Produk & Rate + Pengaturan Admin**
+   - Edit nominal per unit Core, persentase Aksesoris, batas & persentase Tier Bolttech, Target Bolttech Toko, Target Toko bulanan, daftar staff, kategori, tipe penjualan, serta backup/restore JSON.
 
-## Struktur Repository
-
-- `index.html` — Halaman utama aplikasi web statis siap tayang di GitHub Pages.
-- `assets/styles.css` — Design system minimalis bergaya Apple (neutral light canvas, Apple Blue `#0071e3`, responsif desktop/tablet/smartphone).
-- `src/engine.js` — Mesin perhitungan insentif murni (deterministik, tervalidasi, dan dapat ditelusuri).
-- `src/sheets-adapter.js` — Parser & normalisasi data dari Google Sheets `Dashboard 2` (`Data Sales`, `Data Payment`, `Target`, `Staff`).
-- `src/default-config.js` — Template awal konfigurasi yang sepenuhnya dapat diedit dari halaman Pengaturan.
-- `src/storage.js` — Penyimpanan per-bulan di browser (`localStorage`) + backup/restore JSON.
-- `src/charts.js` — Grafik SVG ringan dan tajam tanpa ketergantungan eksternal.
-- `src/views/` — Modul tampilan (`dashboard.js`, `sales.js`, `team.js`, `products.js`, `settings.js`).
-- `data/sheets.json` — Snapshot data terbaru bebas PII dari `Dashboard 2`.
-- `scripts/sync-sheets.mjs` & `.github/workflows/refresh-data.yml` — Auto-sync Google Sheets setiap 30 menit.
-- `tests/engine.test.mjs` — Unit & integration test akurasi perhitungan.
-
-## Menjalankan Secara Lokal & Pengujian
+## Pengujian Lokal
 
 ```bash
-# Jalankan unit test engine kalkulasi
 node --test tests/engine.test.mjs
-
-# Jalankan server lokal untuk preview
 python3 -m http.server 8080
 ```
-
-## Sinkronisasi Otomatis Google Sheets (`Dashboard 2`)
-
-Workflow `.github/workflows/refresh-data.yml` berjalan otomatis setiap 30 menit (dan bisa dipicu manual dari tab **Actions → Refresh Google Sheets Data**):
-- **Mode Public CSV (aktif default):** langsung mengambil tab `Data Sales`, `Data Payment`, `Target`, dan `Staff` dari `Dashboard 2` jika akses link disetel *Anyone with the link → Viewer*.
-- **Mode Service Account (opsional jika sheet private):** tambahkan repository secret `GOOGLE_SERVICE_ACCOUNT_JSON` dan bagikan sheet ke email Service Account sebagai *Viewer*.
