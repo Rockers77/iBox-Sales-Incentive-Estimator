@@ -5,11 +5,13 @@
  */
 
 import {
+  clearGithubSyncState,
   fetchSharedCloudState,
   isCloudSyncConfigured,
-  saveCloudCredentials,
+  saveGithubSyncState,
   syncConfigToCloud,
-  syncStaffPhotoToCloud
+  syncStaffPhotoToCloud,
+  verifyGithubToken
 } from './cloud-sync.js';
 import { calculateMonthEstimate, matchProductRule, sortTiers } from './engine.js';
 import {
@@ -227,7 +229,8 @@ function render() {
       sheetMeta,
       availableMonths,
       monthConfigsMap: store.state.monthConfigs,
-      cloudState: appState.cloudState
+      cloudState: appState.cloudState,
+      pendingLocalPhotosCount: Object.keys(store.getCustomPhotosMap()).length
     });
   }
 }
@@ -1246,25 +1249,65 @@ document.addEventListener('click', (e) => {
       render();
       break;
     case 'save-cloud-credentials': {
-      const gasUrl = document.getElementById('cloud-gas-url')?.value || '';
-      const ghToken = document.getElementById('cloud-gh-token')?.value || '';
-      saveCloudCredentials({ appsScriptUrl: gasUrl, githubToken: ghToken });
-      showToast('Koneksi Sinkronisasi Cloud tersimpan. Memuat status terbaru…');
-      fetchSharedCloudState().then((cloud) => {
-        appState.cloudState = cloud;
-        render();
-      });
-      break;
-    }
-    case 'publish-all-to-cloud': {
-      const status = isCloudSyncConfigured(appState.cloudState);
-      if (!status.connected) {
-        showToast('Simpan URL Apps Script atau GitHub Token terlebih dahulu.', { error: true });
+      const ghToken = (document.getElementById('cloud-gh-token')?.value || '').trim();
+      if (!ghToken) {
+        showToast('Mohon masukkan GitHub Fine-Grained Token terlebih dahulu.', { error: true });
         break;
       }
       (async () => {
         try {
-          showToast('Mempublikasikan foto & pengaturan ke Cloud…');
+          showToast('Memverifikasi token ke GitHub…');
+          const verified = await verifyGithubToken(ghToken);
+          saveGithubSyncState({
+            githubToken: ghToken,
+            verifiedUser: verified.login,
+            verifiedAt: new Date().toISOString()
+          });
+          showToast(`Terhubung ke ${verified.repoFullName}!`);
+
+          // Auto-publish any local photos the user already uploaded before connecting!
+          const localPhotos = store.getCustomPhotosMap();
+          const pendingKeys = Object.keys(localPhotos);
+          if (pendingKeys.length > 0) {
+            showToast(`Mempublikasikan ${pendingKeys.length} foto lokal Anda ke HP…`);
+            for (const k of pendingKeys) {
+              const member = appState.lastEstimate?.teamSummary.find((m) => m.staffName.toLowerCase() === k);
+              const displayName = member ? member.staffName : k;
+              const res = await syncStaffPhotoToCloud({
+                staffName: displayName,
+                dataUrl: localPhotos[k],
+                currentCloudState: appState.cloudState
+              });
+              if (res.synced && res.nextCloudState) {
+                appState.cloudState = res.nextCloudState;
+                store.clearCustomPhoto(displayName);
+              }
+            }
+            showToast('Semua foto lokal berhasil di-push ke GitHub! Silakan refresh di HP Anda.');
+          }
+          render();
+        } catch (err) {
+          showToast(`Verifikasi token gagal: ${err.message}`, { error: true });
+        }
+      })();
+      break;
+    }
+    case 'disconnect-cloud-sync':
+      if (confirm('Putuskan koneksi GitHub Direct Sync di browser ini? Foto yang sudah terpublikasi di GitHub tetap tersimpan.')) {
+        clearGithubSyncState();
+        showToast('Koneksi GitHub Direct Sync diputuskan.');
+        render();
+      }
+      break;
+    case 'publish-all-to-cloud': {
+      const status = isCloudSyncConfigured();
+      if (!status.connected) {
+        showToast('Simpan & verifikasi GitHub Token terlebih dahulu.', { error: true });
+        break;
+      }
+      (async () => {
+        try {
+          showToast('Mempublikasikan foto & pengaturan ke GitHub…');
           const localPhotos = store.getCustomPhotosMap();
           for (const [k, dataUrl] of Object.entries(localPhotos)) {
             const member = appState.lastEstimate?.teamSummary.find((m) => m.staffName.toLowerCase() === k);
@@ -1274,9 +1317,9 @@ document.addEventListener('click', (e) => {
               dataUrl,
               currentCloudState: appState.cloudState
             });
-            if (res.synced) {
-              if (res.nextCloudState) appState.cloudState = res.nextCloudState;
-              else appState.cloudState.staffPhotos[k] = res.url;
+            if (res.synced && res.nextCloudState) {
+              appState.cloudState = res.nextCloudState;
+              store.clearCustomPhoto(displayName);
             }
           }
           const cfgRes = await syncConfigToCloud({
@@ -1285,10 +1328,10 @@ document.addEventListener('click', (e) => {
             currentCloudState: appState.cloudState
           });
           if (cfgRes.nextCloudState) appState.cloudState = cfgRes.nextCloudState;
-          showToast('Berhasil dipublikasikan ke Cloud! Foto & konfigurasi kini sinkron di HP dan semua browser.');
+          showToast('Berhasil di-push ke GitHub! Foto & konfigurasi langsung sinkron di HP.');
           render();
         } catch (err) {
-          showToast(`Gagal publikasi ke Cloud: ${err.message}`, { error: true });
+          showToast(`Gagal publikasi ke GitHub: ${err.message}`, { error: true });
         }
       })();
       break;
@@ -1486,27 +1529,18 @@ staffPhotoInput.addEventListener('change', async (e) => {
     if (!saved) throw new Error('Penyimpanan browser penuh.');
     render();
 
-    const cloudStatus = isCloudSyncConfigured(appState.cloudState);
+    const cloudStatus = isCloudSyncConfigured();
     if (cloudStatus.connected) {
-      showToast(`Mengunggah foto ${staffName} ke Cloud agar tampil di HP…`);
+      showToast(`Mengunggah foto ${staffName} ke GitHub agar langsung tampil di HP…`);
       const res = await syncStaffPhotoToCloud({
         staffName,
         dataUrl,
         currentCloudState: appState.cloudState
       });
-      if (res.synced) {
-        const key = staffName.trim().toLowerCase();
-        if (res.nextCloudState) {
-          appState.cloudState = res.nextCloudState;
-        } else {
-          appState.cloudState.staffPhotos[key] = res.url;
-        }
+      if (res.synced && res.nextCloudState) {
+        appState.cloudState = res.nextCloudState;
         store.clearCustomPhoto(staffName);
-        showToast(
-          res.mode === 'apps-script'
-            ? `Foto ${staffName} tersimpan ke Google Drive & langsung sinkron di HP!`
-            : `Foto ${staffName} berhasil di-push ke GitHub! Tunggu ~30 detik lalu refresh di HP.`
-        );
+        showToast(`Foto ${staffName} berhasil di-push ke GitHub & langsung sinkron di HP!`);
         render();
       }
     } else {
@@ -1517,16 +1551,12 @@ staffPhotoInput.addEventListener('change', async (e) => {
         </div>
         <div class="modal-body">
           <p style="margin:0;color:var(--text-secondary);">
-            Foto baru untuk <strong>${escapeHtml(staffName)}</strong> sudah tampil di perangkat ini. Namun karena GitHub Pages bersifat statis, foto ini belum otomatis muncul di <strong>HP atau browser lain</strong> sebelum <strong>Sinkronisasi Cloud</strong> diaktifkan.
+            Foto baru untuk <strong>${escapeHtml(staffName)}</strong> sudah tampil di perangkat ini. Untuk mengirimkannya ke <strong>HP dan browser lain</strong> secara otomatis, hubungkan <strong>Sinkronisasi GitHub</strong> sekali saja (foto lokal ini akan langsung ikut terpublikasi otomatis!).
           </p>
-          <div class="preview-box" style="font-size:12.5px;color:var(--text-secondary);">
-            <strong>Cara agar langsung sinkron ke HP &amp; semua browser:</strong>
-            <div style="margin-top:4px;">Aktifkan <strong>Google Apps Script</strong> (unggah langsung ke folder Drive <em>Foto Staff</em>) atau <strong>GitHub Direct Sync</strong> di menu <em>Pengaturan → Sinkronisasi Cloud</em>.</div>
-          </div>
         </div>
         <div class="modal-footer">
           <button class="btn btn-secondary" data-action="close-modal">Nanti Saja</button>
-          <button class="btn btn-primary" data-action="open-cloud-settings">Aktifkan Sync ke HP →</button>
+          <button class="btn btn-primary" data-action="open-cloud-settings">Hubungkan GitHub Sync →</button>
         </div>
       `);
     }
