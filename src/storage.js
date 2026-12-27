@@ -1,0 +1,285 @@
+/**
+ * LocalStorage persistence layer with strict per-month config & transaction history.
+ *
+ * Entering a new month automatically creates an isolated configuration snapshot
+ * without ever erasing or altering prior months' history.
+ */
+
+import { createDefaultMonthConfig } from './default-config.js';
+
+const STORAGE_KEY = 'ibox_sales_incentive_estimator_v1';
+
+function readRoot() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return createEmptyStore();
+    const parsed = JSON.parse(raw);
+    return {
+      monthConfigs: parsed.monthConfigs || {},
+      manualTransactions: parsed.manualTransactions || {},
+      syncedOverrides: parsed.syncedOverrides || {},
+      cachedSheetsMeta: parsed.cachedSheetsMeta || null
+    };
+  } catch {
+    return createEmptyStore();
+  }
+}
+
+function createEmptyStore() {
+  return {
+    monthConfigs: {},
+    manualTransactions: {},
+    syncedOverrides: {},
+    cachedSheetsMeta: null
+  };
+}
+
+function writeRoot(state) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return true;
+  } catch (err) {
+    console.warn('Gagal menyimpan state ke localStorage:', err);
+    return false;
+  }
+}
+
+export class IncentiveStore {
+  constructor() {
+    this.state = readRoot();
+  }
+
+  save() {
+    return writeRoot(this.state);
+  }
+
+  /**
+   * Returns configuration for `monthKey`. If not yet saved for that month,
+   * clones from the latest previously saved month (preserving history) or
+   * builds from Dashboard 2 defaults.
+   */
+  getOrCreateMonthConfig(monthKey, { defaultStoreTarget, defaultTeamMembers }) {
+    if (this.state.monthConfigs[monthKey]) {
+      const existing = this.state.monthConfigs[monthKey];
+      // Merge any newly added active staff from Dashboard 2 if not yet in list
+      const existingNames = new Set((existing.teamMembers || []).map((m) => m.name.toLowerCase()));
+      let addedStaff = false;
+      for (const s of defaultTeamMembers || []) {
+        if (s.active && !existingNames.has(s.name.toLowerCase())) {
+          existing.teamMembers.push(structuredClone(s));
+          addedStaff = true;
+        }
+      }
+      if (addedStaff) this.save();
+      return existing;
+    }
+
+    const savedMonths = Object.keys(this.state.monthConfigs).sort();
+    let cfg;
+    if (savedMonths.length > 0) {
+      const latestKey = savedMonths[savedMonths.length - 1];
+      cfg = structuredClone(this.state.monthConfigs[latestKey]);
+      cfg.monthKey = monthKey;
+      cfg.updatedAt = new Date().toISOString();
+    } else {
+      cfg = createDefaultMonthConfig({
+        monthKey,
+        storeTarget: defaultStoreTarget,
+        teamMembers: defaultTeamMembers
+      });
+    }
+
+    this.state.monthConfigs[monthKey] = cfg;
+    this.save();
+    return cfg;
+  }
+
+  updateMonthConfig(monthKey, updater) {
+    const current = this.state.monthConfigs[monthKey];
+    if (!current) return null;
+    const next = typeof updater === 'function' ? updater(structuredClone(current)) : structuredClone(updater);
+    next.monthKey = monthKey;
+    next.updatedAt = new Date().toISOString();
+    this.state.monthConfigs[monthKey] = next;
+    this.save();
+    return next;
+  }
+
+  listConfiguredMonths() {
+    return Object.keys(this.state.monthConfigs).sort();
+  }
+
+  getCombinedTransactions(monthKey, syncedTransactions = []) {
+    const out = [];
+    const seen = new Set();
+
+    // 1. Synced transactions from Dashboard 2 for this month, with any local edit/delete overrides applied
+    for (const tx of syncedTransactions) {
+      if (String(tx.date || '').slice(0, 7) !== monthKey) continue;
+      const override = this.state.syncedOverrides[tx.id];
+      const merged = override ? { ...tx, ...override, isEdited: !override.deleted } : tx;
+      seen.add(merged.id);
+      out.push(merged);
+    }
+
+    // 2. Manual / imported transactions for this month
+    const manuals = this.state.manualTransactions[monthKey] || [];
+    for (const tx of manuals) {
+      if (seen.has(tx.id)) continue;
+      seen.add(tx.id);
+      out.push(tx);
+    }
+
+    return out;
+  }
+
+  addManualTransaction(tx) {
+    const monthKey = String(tx.date).slice(0, 7);
+    if (!this.state.manualTransactions[monthKey]) {
+      this.state.manualTransactions[monthKey] = [];
+    }
+    const id = tx.id || `man_${monthKey}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const record = {
+      ...tx,
+      id,
+      monthKey,
+      source: tx.source || 'manual',
+      status: tx.status || 'valid',
+      deleted: false
+    };
+    this.state.manualTransactions[monthKey].unshift(record);
+    this.save();
+    return record;
+  }
+
+  updateTransaction(txId, monthKey, patch) {
+    // Check manual transactions across months (in case date changed month)
+    for (const mKey of Object.keys(this.state.manualTransactions)) {
+      const list = this.state.manualTransactions[mKey] || [];
+      const idx = list.findIndex((t) => t.id === txId);
+      if (idx !== -1) {
+        const updated = { ...list[idx], ...patch };
+        const newMonth = String(updated.date || mKey).slice(0, 7);
+        updated.monthKey = newMonth;
+        if (newMonth !== mKey) {
+          list.splice(idx, 1);
+          if (!this.state.manualTransactions[newMonth]) this.state.manualTransactions[newMonth] = [];
+          this.state.manualTransactions[newMonth].unshift(updated);
+        } else {
+          list[idx] = updated;
+        }
+        this.save();
+        return updated;
+      }
+    }
+
+    // Otherwise store override for Google Sheets synced row
+    const prev = this.state.syncedOverrides[txId] || {};
+    this.state.syncedOverrides[txId] = { ...prev, ...patch, isEdited: true };
+    this.save();
+    return this.state.syncedOverrides[txId];
+  }
+
+  deleteTransaction(txId, isSynced) {
+    if (!isSynced) {
+      for (const mKey of Object.keys(this.state.manualTransactions)) {
+        const list = this.state.manualTransactions[mKey] || [];
+        const idx = list.findIndex((t) => t.id === txId);
+        if (idx !== -1) {
+          list[idx].deleted = true;
+          list[idx].status = 'deleted';
+          this.save();
+          return true;
+        }
+      }
+    }
+    const prev = this.state.syncedOverrides[txId] || {};
+    this.state.syncedOverrides[txId] = { ...prev, deleted: true, status: 'deleted' };
+    this.save();
+    return true;
+  }
+
+  restoreTransaction(txId, isSynced) {
+    if (!isSynced) {
+      for (const mKey of Object.keys(this.state.manualTransactions)) {
+        const list = this.state.manualTransactions[mKey] || [];
+        const idx = list.findIndex((t) => t.id === txId);
+        if (idx !== -1) {
+          list[idx].deleted = false;
+          list[idx].status = 'valid';
+          this.save();
+          return true;
+        }
+      }
+    }
+    if (this.state.syncedOverrides[txId]) {
+      this.state.syncedOverrides[txId].deleted = false;
+      this.state.syncedOverrides[txId].status = 'valid';
+      this.save();
+    }
+    return true;
+  }
+
+  importTransactions(records) {
+    let added = 0;
+    let skipped = 0;
+    const existingIds = new Set();
+    for (const list of Object.values(this.state.manualTransactions)) {
+      for (const t of list) existingIds.add(t.id);
+    }
+
+    for (const rec of records) {
+      if (!rec.date || !rec.staffName || !rec.productName) {
+        skipped++;
+        continue;
+      }
+      const id = rec.id || `imp_${rec.date}_${rec.staffName}_${rec.productName}_${rec.amount}_${rec.quantity}`.replace(/\s+/g, '_');
+      if (existingIds.has(id)) {
+        skipped++;
+        continue;
+      }
+      existingIds.add(id);
+      this.addManualTransaction({ ...rec, id, source: 'import' });
+      added++;
+    }
+    return { added, skipped };
+  }
+
+  exportBackupJSON() {
+    return JSON.stringify({
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      ...this.state
+    }, null, 2);
+  }
+
+  importBackupJSON(jsonText) {
+    const parsed = JSON.parse(jsonText);
+    if (!parsed || typeof parsed !== 'object' || !parsed.monthConfigs) {
+      throw new Error('Format file backup konfigurasi tidak valid.');
+    }
+    this.state = {
+      monthConfigs: parsed.monthConfigs || {},
+      manualTransactions: parsed.manualTransactions || {},
+      syncedOverrides: parsed.syncedOverrides || {},
+      cachedSheetsMeta: parsed.cachedSheetsMeta || null
+    };
+    this.save();
+    return true;
+  }
+
+  resetMonthConfig(monthKey, { defaultStoreTarget, defaultTeamMembers }) {
+    this.state.monthConfigs[monthKey] = createDefaultMonthConfig({
+      monthKey,
+      storeTarget: defaultStoreTarget,
+      teamMembers: defaultTeamMembers
+    });
+    this.save();
+    return this.state.monthConfigs[monthKey];
+  }
+
+  clearAllLocalOverrides() {
+    this.state = createEmptyStore();
+    this.save();
+  }
+}

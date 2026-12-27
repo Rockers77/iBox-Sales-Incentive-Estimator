@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sales Incentive Estimator — iBox Team Performance</title>
+  <meta name="description" content="Website estimasi insentif tim penjualan secara otomatis dan real-time berdasarkan pencapaian target toko, tersinkronisasi dengan Google Sheets Dashboard 2." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d1d1f'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='-apple-system,sans-serif' font-size='14' font-weight='700' fill='%23ffffff'%3EiB%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body>
+  <!-- Sticky Frosted Apple-Style Navigation -->
+  <header class="top-nav">
+    <div class="top-nav-inner">
+      <div class="brand" id="brand-home" role="button" tabindex="0" aria-label="Kembali ke Dashboard">
+        <span class="brand-mark">iB</span>
+        <span class="brand-text">
+          <span class="brand-title">Incentive Estimator</span>
+          <span class="brand-sub">iBox Sales</span>
+        </span>
+      </div>
+
+      <nav class="nav-links" id="desktop-nav" aria-label="Navigasi utama">
+        <button class="nav-link active" data-view="dashboard">Dashboard</button>
+        <button class="nav-link" data-view="sales">Data Penjualan</button>
+        <button class="nav-link" data-view="team">Insentif Tim</button>
+        <button class="nav-link" data-view="products">Produk &amp; Rate</button>
+        <button class="nav-link" data-view="settings">Pengaturan</button>
+      </nav>
+
+      <div class="nav-controls">
+        <div class="month-picker-wrap" title="Pilih periode bulan">
+          <label for="global-month-select" class="sr-only">Periode Bulan</label>
+          <select id="global-month-select" class="month-picker"></select>
+        </div>
+        <button id="btn-global-sync" class="sync-btn" title="Sinkronisasi data dari Google Sheets Dashboard 2">
+          <span class="sync-dot" id="sync-status-dot"></span>
+          <span class="sync-label">Sync Sheets</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Mobile Horizontal Navigation -->
+  <nav class="mobile-nav-bar" id="mobile-nav" aria-label="Navigasi mobile">
+    <button class="nav-link active" data-view="dashboard">Dashboard</button>
+    <button class="nav-link" data-view="sales">Data Penjualan</button>
+    <button class="nav-link" data-view="team">Insentif Tim</button>
+    <button class="nav-link" data-view="products">Produk &amp; Rate</button>
+    <button class="nav-link" data-view="settings">Pengaturan</button>
+  </nav>
+
+  <!-- Main Application Shell -->
+  <main class="app-shell" id="app-root">
+    <div class="card empty-state">
+      <h3>Memuat Data Penjualan…</h3>
+      <p>Menyinkronkan data tim dan transaksi dari Google Sheets Dashboard 2.</p>
+    </div>
+  </main>
+
+  <!-- Footer -->
+  <footer class="app-footer">
+    <div>
+      <strong>Sales Incentive Estimator</strong> · Sumber data: Google Sheets <em>Dashboard 2</em>
+      <span id="footer-sync-meta"></span>
+    </div>
+    <div>
+      Seluruh angka insentif bersifat <strong>estimasi</strong> dan bukan nilai final pembayaran.
+    </div>
+  </footer>
+
+  <!-- Shared Modal Host -->
+  <div class="modal-backdrop" id="modal-backdrop" role="dialog" aria-modal="true" aria-hidden="true">
+    <div class="modal-dialog" id="modal-dialog"></div>
+  </div>
+
+  <!-- Floating Chart Tooltip -->
+  <div class="chart-tooltip" id="chart-tooltip" role="tooltip"></div>
+
+  <!-- Toast Notifications -->
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <!-- Hidden File Inputs for Import -->
+  <input type="file" id="import-tx-file" accept=".csv,.json" class="sr-only" />
+  <input type="file" id="import-backup-file" accept=".json" class="sr-only" />
+
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>

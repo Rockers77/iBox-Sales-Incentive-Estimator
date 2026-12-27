@@ -1,0 +1,228 @@
+/**
+ * Data Penjualan View — Search, Filter, CRUD, Formula Inspection, Import & Export.
+ */
+
+import {
+  escapeHtml,
+  formatDateID,
+  formatIDR,
+  formatMonthID,
+  formatNumber
+} from '../formatters.js';
+
+export function filterTransactions(allMonthTransactions, filters) {
+  const q = String(filters.search || '').trim().toLowerCase();
+  return allMonthTransactions.filter((tx) => {
+    if (filters.status === 'valid' && (tx.status !== 'valid' || tx.deleted)) return false;
+    if (filters.status === 'excluded' && tx.status === 'valid' && !tx.deleted) return false;
+    if (filters.dateFrom && tx.date < filters.dateFrom) return false;
+    if (filters.dateTo && tx.date > filters.dateTo) return false;
+    if (filters.staff && tx.staffName !== filters.staff) return false;
+    if (filters.category && tx.category !== filters.category) return false;
+    if (filters.salesType && tx.salesTypeId !== filters.salesType) return false;
+    if (q) {
+      const hay = `${tx.productName} ${tx.staffName} ${tx.posNumber || ''} ${tx.category} ${tx.notes || ''} ${tx.brand || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+export function renderSalesView({ estimate, config, uiState }) {
+  const filters = uiState.salesFilters;
+  const filtered = filterTransactions(estimate.allMonthTransactions, filters);
+
+  const validFiltered = filtered.filter((t) => t.status === 'valid' && !t.deleted);
+  const filteredSales = validFiltered.reduce((s, t) => s + t.resolvedAmount, 0);
+  const filteredIncentive = validFiltered.reduce((s, t) => s + (t.estimatedIncentive || 0), 0);
+  const filteredUnits = validFiltered.reduce((s, t) => s + (Number(t.quantity) || 0), 0);
+
+  // Pagination
+  const pageSize = uiState.salesPageSize || 25;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const currentPage = Math.min(Math.max(1, uiState.salesPage || 1), totalPages);
+  const startIdx = (currentPage - 1) * pageSize;
+  const pageRows = filtered.slice(startIdx, startIdx + pageSize);
+
+  const staffOptions = Array.from(new Set([
+    ...(config.teamMembers || []).map((m) => m.name),
+    ...estimate.allMonthTransactions.map((t) => t.staffName)
+  ].filter(Boolean))).sort();
+
+  const categoryOptions = Array.from(new Set([
+    ...(config.categories || []),
+    ...estimate.allMonthTransactions.map((t) => t.category)
+  ].filter(Boolean))).sort();
+
+  const rowsHtml = pageRows.length
+    ? pageRows.map((tx) => {
+        const isExcluded = tx.status !== 'valid' || tx.deleted;
+        const sourceBadge = tx.source === 'gsheets'
+          ? (tx.isEdited ? '<span class="badge badge-warning">Sheets (Diedit)</span>' : '<span class="badge badge-neutral">Sheets</span>')
+          : tx.source === 'import'
+            ? '<span class="badge badge-neutral">Import</span>'
+            : '<span class="badge badge-accent">Manual</span>';
+
+        return `
+          <tr class="${isExcluded ? 'row-excluded' : ''}">
+            <td class="tabular" style="white-space:nowrap">
+              <div class="cell-primary">${escapeHtml(formatDateID(tx.date))}</div>
+              <div class="cell-sub">${escapeHtml(tx.posNumber || (tx.source === 'manual' ? 'Input Manual' : '-'))}</div>
+            </td>
+            <td>
+              <div class="cell-primary">${escapeHtml(tx.staffName)}</div>
+              <div class="cell-sub">${sourceBadge}</div>
+            </td>
+            <td style="max-width:260px">
+              <div class="cell-primary" style="overflow:hidden;text-overflow:ellipsis">${escapeHtml(tx.productName)}</div>
+              <div class="cell-sub">
+                ${escapeHtml(tx.category)}
+                ${tx.notes ? ` · ${escapeHtml(tx.notes)}` : ''}
+              </div>
+            </td>
+            <td>
+              <span class="badge badge-neutral">${escapeHtml(tx.salesTypeName || tx.salesTypeId)}</span>
+            </td>
+            <td class="num tabular">${formatNumber(tx.quantity)}</td>
+            <td class="num tabular">
+              <div class="cell-primary">${formatIDR(tx.resolvedAmount)}</div>
+              ${tx.source === 'gsheets' && tx.grossAmount !== tx.srpAmount
+                ? `<div class="cell-sub">${config.salesValueBasis === 'Gross' ? `SRP ${formatIDR(tx.srpAmount)}` : `Gross ${formatIDR(tx.grossAmount)}`}</div>`
+                : ''}
+            </td>
+            <td class="num tabular">
+              ${isExcluded
+                ? `<span class="badge badge-danger">${tx.deleted ? 'Dihapus' : 'Dibatalkan / Retur'}</span>`
+                : `
+                  <div class="cell-primary" style="color:var(--accent)">${formatIDR(tx.estimatedIncentive)}</div>
+                  <div class="cell-sub">
+                    <button class="formula-chip" data-action="show-formula" data-tx-id="${escapeHtml(tx.id)}" title="Lihat rincian rumus perhitungan">
+                      ${escapeHtml(tx.trace?.rateDisplay || '-')} · Rumus
+                    </button>
+                  </div>
+                `}
+            </td>
+            <td style="white-space:nowrap">
+              <button class="btn btn-ghost btn-sm" data-action="edit-tx" data-tx-id="${escapeHtml(tx.id)}">Edit</button>
+              ${isExcluded
+                ? `<button class="btn btn-ghost btn-sm" data-action="restore-tx" data-tx-id="${escapeHtml(tx.id)}" data-synced="${tx.source === 'gsheets'}">Pulihkan</button>`
+                : `<button class="btn btn-danger-ghost btn-sm" data-action="delete-tx" data-tx-id="${escapeHtml(tx.id)}" data-synced="${tx.source === 'gsheets'}">Hapus</button>`}
+            </td>
+          </tr>
+        `;
+      }).join('')
+    : `
+      <tr>
+        <td colspan="8">
+          <div class="empty-state">
+            <h3>Tidak ada transaksi yang cocok</h3>
+            <p>Ubah filter pencarian atau tambahkan transaksi baru untuk periode ${escapeHtml(formatMonthID(estimate.monthKey))}.</p>
+          </div>
+        </td>
+      </tr>
+    `;
+
+  return `
+    <section class="stack-lg">
+      <div class="page-header">
+        <div>
+          <div class="page-eyebrow">Data Penjualan · ${escapeHtml(formatMonthID(estimate.monthKey))}</div>
+          <h1 class="page-title">Transaksi Penjualan</h1>
+          <p class="page-subtitle">
+            Kelola transaksi tersinkron dari Google Sheets <strong>Dashboard 2</strong> maupun input manual. Setiap perubahan langsung memperbarui target toko &amp; estimasi insentif tim.
+          </p>
+        </div>
+        <div class="page-actions">
+          <button class="btn btn-secondary" data-action="trigger-import-tx">Import CSV/JSON</button>
+          <button class="btn btn-secondary" data-action="export-sales-csv">Export CSV</button>
+          <button class="btn btn-primary" data-action="open-tx-modal">+ Tambah Transaksi</button>
+        </div>
+      </div>
+
+      <!-- Filter Card -->
+      <div class="card card-compact">
+        <div class="filter-bar">
+          <div class="field">
+            <label for="f-search">Cari Transaksi</label>
+            <input id="f-search" type="search" class="input" placeholder="Produk, POS, staff, catatan…" value="${escapeHtml(filters.search)}" data-filter="search" />
+          </div>
+          <div class="field">
+            <label for="f-date-from">Dari Tanggal</label>
+            <input id="f-date-from" type="date" class="input" value="${escapeHtml(filters.dateFrom)}" data-filter="dateFrom" />
+          </div>
+          <div class="field">
+            <label for="f-date-to">Sampai Tanggal</label>
+            <input id="f-date-to" type="date" class="input" value="${escapeHtml(filters.dateTo)}" data-filter="dateTo" />
+          </div>
+          <div class="field">
+            <label for="f-staff">Anggota Tim</label>
+            <select id="f-staff" class="select" data-filter="staff">
+              <option value="">Semua Anggota</option>
+              ${staffOptions.map((s) => `<option value="${escapeHtml(s)}" ${filters.staff === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="f-category">Kategori Produk</label>
+            <select id="f-category" class="select" data-filter="category">
+              <option value="">Semua Kategori</option>
+              ${categoryOptions.map((c) => `<option value="${escapeHtml(c)}" ${filters.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="f-salestype">Tipe Penjualan</label>
+            <select id="f-salestype" class="select" data-filter="salesType">
+              <option value="">Semua Tipe</option>
+              ${(config.salesTypes || []).map((st) => `<option value="${escapeHtml(st.id)}" ${filters.salesType === st.id ? 'selected' : ''}>${escapeHtml(st.name)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border-hairline);flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div class="segmented">
+              <button class="segmented-btn ${filters.status === 'valid' ? 'active' : ''}" data-action="set-tx-status-filter" data-status="valid">Valid (${estimate.summary.validTransactionCount})</button>
+              <button class="segmented-btn ${filters.status === 'excluded' ? 'active' : ''}" data-action="set-tx-status-filter" data-status="excluded">Dibatalkan / Retur (${estimate.summary.excludedTransactionCount})</button>
+              <button class="segmented-btn ${filters.status === 'all' ? 'active' : ''}" data-action="set-tx-status-filter" data-status="all">Semua</button>
+            </div>
+            <button class="btn btn-ghost btn-sm" data-action="reset-sales-filters">Reset Filter</button>
+          </div>
+          <div class="tabular" style="font-size:13px;color:var(--text-secondary);">
+            Menampilkan <strong>${formatNumber(filtered.length)}</strong> baris ·
+            Penjualan: <strong>${formatIDR(filteredSales)}</strong> (${formatNumber(filteredUnits)} unit) ·
+            Est. Insentif: <strong style="color:var(--accent)">${formatIDR(filteredIncentive)}</strong>
+          </div>
+        </div>
+      </div>
+
+      <!-- Transactions Table -->
+      <div class="card" style="padding:0;overflow:hidden;">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Tanggal &amp; Ref</th>
+                <th>Anggota Tim</th>
+                <th>Produk &amp; Kategori</th>
+                <th>Tipe Penjualan</th>
+                <th class="num">Qty</th>
+                <th class="num">Nilai (${escapeHtml(config.salesValueBasis)})</th>
+                <th class="num">Estimasi Insentif</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+        <div class="pagination-bar" style="padding:14px 20px;">
+          <div class="tabular">
+            Halaman <strong>${currentPage}</strong> dari <strong>${totalPages}</strong> (${formatNumber(filtered.length)} transaksi)
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button class="btn btn-secondary btn-sm" data-action="sales-page" data-page="${currentPage - 1}" ${currentPage <= 1 ? 'disabled' : ''}>← Sebelumnya</button>
+            <button class="btn btn-secondary btn-sm" data-action="sales-page" data-page="${currentPage + 1}" ${currentPage >= totalPages ? 'disabled' : ''}>Berikutnya →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+}
