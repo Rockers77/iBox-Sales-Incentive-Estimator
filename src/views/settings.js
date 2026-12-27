@@ -3,13 +3,6 @@
  * Kategori, Tipe Penjualan, Daftar Staff (dengan foto), & Backup/Reset.
  */
 
-import {
-  GITHUB_TOKEN_CREATE_URL,
-  isCloudSyncConfigured,
-  readGithubSyncState,
-  REPO_NAME,
-  REPO_OWNER
-} from '../cloud-sync.js';
 import { sortTiers } from '../engine.js';
 import {
   escapeHtml,
@@ -21,12 +14,10 @@ import {
 } from '../formatters.js';
 import { renderAvatarHtml } from './team.js';
 
-export function renderSettingsView({ estimate, config, uiState, sheetMeta, availableMonths, monthConfigsMap, cloudState, pendingLocalPhotosCount = 0 }) {
+export function renderSettingsView({ estimate, config, uiState, sheetMeta, availableMonths, monthConfigsMap }) {
   const activeTab = uiState.settingsTab || 'target';
   const tiers = sortTiers(config.tiers || []);
   const { validation } = estimate;
-  const cloudStatus = isCloudSyncConfigured();
-  const ghCreds = readGithubSyncState();
 
   const tabsHtml = `
     <div class="segmented" style="flex-wrap:wrap;">
@@ -34,7 +25,6 @@ export function renderSettingsView({ estimate, config, uiState, sheetMeta, avail
       <button class="segmented-btn ${activeTab === 'tiers' ? 'active' : ''}" data-action="set-settings-tab" data-tab="tiers">Tier Bolttech Toko</button>
       <button class="segmented-btn ${activeTab === 'taxonomy' ? 'active' : ''}" data-action="set-settings-tab" data-tab="taxonomy">Kategori &amp; Tipe Penjualan</button>
       <button class="segmented-btn ${activeTab === 'team' ? 'active' : ''}" data-action="set-settings-tab" data-tab="team">Anggota Staff</button>
-      <button class="segmented-btn ${activeTab === 'cloud' ? 'active' : ''}" data-action="set-settings-tab" data-tab="cloud">Sinkronisasi GitHub</button>
       <button class="segmented-btn ${activeTab === 'backup' ? 'active' : ''}" data-action="set-settings-tab" data-tab="backup">Backup &amp; Reset</button>
     </div>
   `;
@@ -335,73 +325,6 @@ export function renderSettingsView({ estimate, config, uiState, sheetMeta, avail
             </thead>
             <tbody>${staffRows}</tbody>
           </table>
-        </div>
-      </div>
-    `;
-  } else if (activeTab === 'cloud') {
-    const statusBadge = cloudStatus.connected
-      ? `<span class="badge badge-success">Terhubung · ${escapeHtml(REPO_OWNER)}/${escapeHtml(REPO_NAME)}</span>`
-      : '<span class="badge badge-warning">Belum Terhubung (Foto Lokal Saja)</span>';
-
-    tabContent = `
-      <div class="stack-lg">
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title">Sinkronisasi GitHub Langsung (Laptop ↔ HP ↔ Browser Lain)</h2>
-              <p class="card-subtitle">
-                Setiap perubahan <strong>Foto Staff</strong> langsung di-commit ke <code>assets/staff/</code> &amp; <code>data/cloud-state.json</code> pada repository <strong>${escapeHtml(REPO_OWNER)}/${escapeHtml(REPO_NAME)}</strong> dan langsung terbaca di HP secara instan.
-              </p>
-            </div>
-            ${statusBadge}
-          </div>
-
-          <div class="grid-2" style="margin-top:6px;">
-            <div class="preview-box" style="gap:10px;">
-              <strong style="font-size:14px;">Langkah Aktivasi (Sekali Saja · ~30 Detik)</strong>
-              <ol style="margin:0;padding-left:18px;font-size:12.5px;color:var(--text-secondary);display:flex;flex-direction:column;gap:6px;">
-                <li>Klik tombol <strong>Buat GitHub Token ↗</strong> di bawah.</li>
-                <li>Pada bagian <em>Repository access</em>, pilih <strong>Only select repositories</strong> → pilih <strong>${escapeHtml(REPO_NAME)}</strong> (izin <code>Contents: Read and write</code> sudah terisi otomatis).</li>
-                <li>Klik <strong>Generate token</strong>, salin tokennya, lalu tempel di kolom kanan dan klik <strong>Simpan &amp; Verifikasi</strong>.</li>
-              </ol>
-              <div style="margin-top:4px;">
-                <a class="btn btn-secondary btn-sm" href="${escapeHtml(GITHUB_TOKEN_CREATE_URL)}" target="_blank" rel="noopener">
-                  1. Buat GitHub Token ↗
-                </a>
-              </div>
-            </div>
-
-            <div class="preview-box" style="gap:12px;">
-              <div class="field">
-                <label for="cloud-gh-token">2. Tempel GitHub Fine-Grained Token (<code>github_pat_...</code>)</label>
-                <input id="cloud-gh-token" type="password" class="input" placeholder="github_pat_..." value="${escapeHtml(ghCreds.githubToken)}" />
-                <span class="cell-sub">
-                  Token hanya disimpan di browser admin ini (tidak pernah masuk ke kode repo publik sehingga 100% aman).
-                </span>
-              </div>
-
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button class="btn btn-primary btn-sm" data-action="save-cloud-credentials">Simpan &amp; Verifikasi Token</button>
-                ${cloudStatus.connected
-                  ? '<button class="btn btn-danger-ghost btn-sm" data-action="disconnect-cloud-sync">Putuskan</button>'
-                  : ''}
-              </div>
-            </div>
-          </div>
-
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--border-hairline);flex-wrap:wrap;">
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-              <button class="btn btn-secondary btn-sm" data-action="publish-all-to-cloud" ${!cloudStatus.connected ? 'disabled' : ''}>
-                Publikasikan Foto &amp; Pengaturan ke HP Sekarang
-              </button>
-              ${pendingLocalPhotosCount > 0
-                ? `<span class="badge badge-accent">${pendingLocalPhotosCount} foto lokal menunggu dipublikasikan</span>`
-                : ''}
-            </div>
-            <span class="cell-sub">
-              ${cloudState?.updatedAt ? `Terakhir sinkron: ${escapeHtml(formatDateTimeID(cloudState.updatedAt))}` : 'Siap menerima sinkronisasi foto & config.'}
-            </span>
-          </div>
         </div>
       </div>
     `;

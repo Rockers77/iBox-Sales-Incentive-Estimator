@@ -12,13 +12,13 @@ export const DASHBOARD_2_GIDS = {
   'Staff': 67353883
 };
 
-// Local optimized portraits downloaded from Google Drive folder "Foto Staff"
+// Precision-cropped 512x512 portraits from Dashboard 2 Staff / Foto Staff
 const LOCAL_STAFF_PHOTOS = {
-  'ayu andira': 'assets/staff/ayu-andira.jpg',
-  "fidyah ananda al'asror": 'assets/staff/fidyah-ananda-alasror.jpg',
-  'muh adel yaumil awal': 'assets/staff/muh-adel-yaumil-awal.jpg',
-  'romin': 'assets/staff/romin.jpg',
-  'widyasari solihin putri': 'assets/staff/widyasari-solihin-putri.jpg'
+  'ayu andira': 'assets/staff/ayu-andira.jpg?v=20261227f',
+  "fidyah ananda al'asror": 'assets/staff/fidyah-ananda-alasror.jpg?v=20261227f',
+  'muh adel yaumil awal': 'assets/staff/muh-adel-yaumil-awal.jpg?v=20261227f',
+  'romin': 'assets/staff/romin.jpg?v=20261227f',
+  'widyasari solihin putri': 'assets/staff/widyasari-solihin-putri.jpg?v=20261227f'
 };
 
 // Baseline Drive IDs already bundled into assets/staff/*.jpg; if the user updates

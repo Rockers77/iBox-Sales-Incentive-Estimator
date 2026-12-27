@@ -4,16 +4,7 @@
  * & Bolttech store-tier calculation, fullscreen staff toggle, modals, and tooltips.
  */
 
-import {
-  clearGithubSyncState,
-  fetchSharedCloudState,
-  isCloudSyncConfigured,
-  saveGithubSyncState,
-  syncConfigToCloud,
-  syncStaffPhotoToCloud,
-  verifyGithubToken
-} from './cloud-sync.js';
-import { calculateMonthEstimate, matchProductRule, sortTiers } from './engine.js';
+import { calculateMonthEstimate, matchProductRule, sortTiers } from './engine.js?v=20261227f';
 import {
   escapeHtml,
   formatDateID,
@@ -25,7 +16,7 @@ import {
   formatRatePercent,
   getCurrentMonthKey,
   getTodayISO
-} from './formatters.js';
+} from './formatters.js?v=20261227f';
 import {
   DASHBOARD_2_SPREADSHEET_ID,
   extractSheetBundle,
@@ -33,19 +24,18 @@ import {
   parseCSV,
   parseIndonesianNumber,
   parseSheetDate
-} from './sheets-adapter.js';
-import { IncentiveStore } from './storage.js';
-import { renderDashboardView } from './views/dashboard.js';
-import { renderProductsView } from './views/products.js';
-import { filterTransactions, renderSalesView } from './views/sales.js';
-import { renderSettingsView } from './views/settings.js';
-import { renderTeamSummaryView } from './views/team.js';
+} from './sheets-adapter.js?v=20261227f';
+import { IncentiveStore } from './storage.js?v=20261227f';
+import { renderDashboardView } from './views/dashboard.js?v=20261227f';
+import { renderProductsView } from './views/products.js?v=20261227f';
+import { filterTransactions, renderSalesView } from './views/sales.js?v=20261227f';
+import { renderSettingsView } from './views/settings.js?v=20261227f';
+import { renderTeamSummaryView } from './views/team.js?v=20261227f';
 
 const store = new IncentiveStore();
 
 const appState = {
   bundle: null,
-  cloudState: { staffPhotos: {}, sharedConfigs: {}, appsScriptUrl: '', updatedAt: null },
   selectedMonth: getCurrentMonthKey(),
   view: 'dashboard', // 'dashboard' | 'sales' | 'team' | 'products' | 'settings'
   simulatedBolttechPct: null,
@@ -187,7 +177,6 @@ function render() {
     config,
     simulatedBolttechPct: appState.simulatedBolttechPct,
     customPhotosMap: store.getCustomPhotosMap(),
-    cloudPhotosMap: appState.cloudState?.staffPhotos || {},
     latestDataMonth
   });
   appState.lastEstimate = estimate;
@@ -228,9 +217,7 @@ function render() {
       uiState: appState.uiState,
       sheetMeta,
       availableMonths,
-      monthConfigsMap: store.state.monthConfigs,
-      cloudState: appState.cloudState,
-      pendingLocalPhotosCount: Object.keys(store.getCustomPhotosMap()).length
+      monthConfigsMap: store.state.monthConfigs
     });
   }
 }
@@ -807,29 +794,12 @@ async function handleImportTxFile(file) {
 
 async function loadInitialData() {
   try {
-    const [sheetsRes, cloud] = await Promise.all([
-      fetch(`data/sheets.json?t=${Date.now()}`, { cache: 'no-store' }),
-      fetchSharedCloudState()
-    ]);
-    if (!sheetsRes.ok) throw new Error(`HTTP ${sheetsRes.status}`);
-    const payload = await sheetsRes.json();
+    const res = await fetch(`data/sheets.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const payload = await res.json();
     appState.bundle = extractSheetBundle(payload);
-    appState.cloudState = cloud;
-
-    // Hydrate any shared cloud configs for months not yet customized locally
-    if (cloud.sharedConfigs) {
-      let changed = false;
-      for (const [mKey, sharedCfg] of Object.entries(cloud.sharedConfigs)) {
-        if (sharedCfg && !store.state.monthConfigs[mKey]) {
-          store.state.monthConfigs[mKey] = structuredClone(sharedCfg);
-          changed = true;
-        }
-      }
-      if (changed) store.save();
-    }
 
     // Deterministic startup month: always open on the latest month available in Dashboard 2
-    // so every phone, laptop, and timezone displays the exact same initial period & insights.
     const avail = appState.bundle.availableMonths || [];
     appState.selectedMonth = avail.length ? avail[avail.length - 1] : getCurrentMonthKey();
     render();
@@ -852,24 +822,16 @@ async function syncFromGoogleSheets() {
   syncDotEl.classList.add('syncing');
 
   try {
-    const [livePayload, cloud] = await Promise.all([
-      fetchLiveFromGoogleSheets(DASHBOARD_2_SPREADSHEET_ID),
-      fetchSharedCloudState()
-    ]);
+    const livePayload = await fetchLiveFromGoogleSheets(DASHBOARD_2_SPREADSHEET_ID);
     appState.bundle = extractSheetBundle(livePayload);
-    appState.cloudState = cloud;
     showToast(`Berhasil sinkronisasi live dari Dashboard 2 (${formatNumber(appState.bundle.transactions.length)} baris).`);
   } catch {
     try {
-      const [res, cloud] = await Promise.all([
-        fetch(`data/sheets.json?t=${Date.now()}`, { cache: 'no-store' }),
-        fetchSharedCloudState()
-      ]);
+      const res = await fetch(`data/sheets.json?t=${Date.now()}`, { cache: 'no-store' });
       if (!res.ok) throw new Error('Snapshot tidak tersedia');
       const snap = await res.json();
       appState.bundle = extractSheetBundle(snap);
-      appState.cloudState = cloud;
-      showToast('Data diperbarui dari snapshot terbaru Dashboard 2 & Cloud State.');
+      showToast('Data diperbarui dari snapshot terbaru Dashboard 2.');
     } catch (err2) {
       showToast(`Sinkronisasi gagal: ${err2.message}`, { error: true });
     }
@@ -1240,102 +1202,6 @@ document.addEventListener('click', (e) => {
         render();
       }
       break;
-    case 'open-cloud-settings':
-      closeModal();
-      appState.view = 'settings';
-      appState.uiState.settingsTab = 'cloud';
-      appState.uiState.staffFullscreen = false;
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      render();
-      break;
-    case 'save-cloud-credentials': {
-      const ghToken = (document.getElementById('cloud-gh-token')?.value || '').trim();
-      if (!ghToken) {
-        showToast('Mohon masukkan GitHub Fine-Grained Token terlebih dahulu.', { error: true });
-        break;
-      }
-      (async () => {
-        try {
-          showToast('Memverifikasi token ke GitHub…');
-          const verified = await verifyGithubToken(ghToken);
-          saveGithubSyncState({
-            githubToken: ghToken,
-            verifiedUser: verified.login,
-            verifiedAt: new Date().toISOString()
-          });
-          showToast(`Terhubung ke ${verified.repoFullName}!`);
-
-          // Auto-publish any local photos the user already uploaded before connecting!
-          const localPhotos = store.getCustomPhotosMap();
-          const pendingKeys = Object.keys(localPhotos);
-          if (pendingKeys.length > 0) {
-            showToast(`Mempublikasikan ${pendingKeys.length} foto lokal Anda ke HP…`);
-            for (const k of pendingKeys) {
-              const member = appState.lastEstimate?.teamSummary.find((m) => m.staffName.toLowerCase() === k);
-              const displayName = member ? member.staffName : k;
-              const res = await syncStaffPhotoToCloud({
-                staffName: displayName,
-                dataUrl: localPhotos[k],
-                currentCloudState: appState.cloudState
-              });
-              if (res.synced && res.nextCloudState) {
-                appState.cloudState = res.nextCloudState;
-                store.clearCustomPhoto(displayName);
-              }
-            }
-            showToast('Semua foto lokal berhasil di-push ke GitHub! Silakan refresh di HP Anda.');
-          }
-          render();
-        } catch (err) {
-          showToast(`Verifikasi token gagal: ${err.message}`, { error: true });
-        }
-      })();
-      break;
-    }
-    case 'disconnect-cloud-sync':
-      if (confirm('Putuskan koneksi GitHub Direct Sync di browser ini? Foto yang sudah terpublikasi di GitHub tetap tersimpan.')) {
-        clearGithubSyncState();
-        showToast('Koneksi GitHub Direct Sync diputuskan.');
-        render();
-      }
-      break;
-    case 'publish-all-to-cloud': {
-      const status = isCloudSyncConfigured();
-      if (!status.connected) {
-        showToast('Simpan & verifikasi GitHub Token terlebih dahulu.', { error: true });
-        break;
-      }
-      (async () => {
-        try {
-          showToast('Mempublikasikan foto & pengaturan ke GitHub…');
-          const localPhotos = store.getCustomPhotosMap();
-          for (const [k, dataUrl] of Object.entries(localPhotos)) {
-            const member = appState.lastEstimate?.teamSummary.find((m) => m.staffName.toLowerCase() === k);
-            const displayName = member ? member.staffName : k;
-            const res = await syncStaffPhotoToCloud({
-              staffName: displayName,
-              dataUrl,
-              currentCloudState: appState.cloudState
-            });
-            if (res.synced && res.nextCloudState) {
-              appState.cloudState = res.nextCloudState;
-              store.clearCustomPhoto(displayName);
-            }
-          }
-          const cfgRes = await syncConfigToCloud({
-            monthKey: appState.selectedMonth,
-            config: getActiveConfig(),
-            currentCloudState: appState.cloudState
-          });
-          if (cfgRes.nextCloudState) appState.cloudState = cfgRes.nextCloudState;
-          showToast('Berhasil di-push ke GitHub! Foto & konfigurasi langsung sinkron di HP.');
-          render();
-        } catch (err) {
-          showToast(`Gagal publikasi ke GitHub: ${err.message}`, { error: true });
-        }
-      })();
-      break;
-    }
     case 'reset-all-local':
       if (confirm('Hapus seluruh konfigurasi tersimpan, override, dan transaksi manual di browser ini?')) {
         store.clearAllLocalOverrides();
@@ -1495,7 +1361,7 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-function resizeImageFileToDataUrl(file, maxDim = 480) {
+function resizeImageFileToDataUrl(file, size = 512) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
@@ -1503,15 +1369,15 @@ function resizeImageFileToDataUrl(file, maxDim = 480) {
       const img = new Image();
       img.onerror = () => reject(new Error('File bukan gambar yang valid.'));
       img.onload = () => {
-        const ratio = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * ratio));
-        const h = Math.max(1, Math.round(img.height * ratio));
+        const side = Math.min(img.width, img.height);
+        const sx = Math.round((img.width - side) / 2);
+        const sy = Math.round((img.height - side) * 0.25);
         const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
+        canvas.width = size;
+        canvas.height = size;
         const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', 0.85));
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.88));
       };
       img.src = reader.result;
     };
@@ -1524,42 +1390,11 @@ staffPhotoInput.addEventListener('change', async (e) => {
   const staffName = appState.pendingPhotoStaff;
   if (!file || !staffName) return;
   try {
-    const dataUrl = await resizeImageFileToDataUrl(file, 480);
+    const dataUrl = await resizeImageFileToDataUrl(file, 512);
     const saved = store.setCustomPhoto(staffName, dataUrl);
     if (!saved) throw new Error('Penyimpanan browser penuh.');
+    showToast(`Foto profil ${staffName} berhasil diperbarui.`);
     render();
-
-    const cloudStatus = isCloudSyncConfigured();
-    if (cloudStatus.connected) {
-      showToast(`Mengunggah foto ${staffName} ke GitHub agar langsung tampil di HP…`);
-      const res = await syncStaffPhotoToCloud({
-        staffName,
-        dataUrl,
-        currentCloudState: appState.cloudState
-      });
-      if (res.synced && res.nextCloudState) {
-        appState.cloudState = res.nextCloudState;
-        store.clearCustomPhoto(staffName);
-        showToast(`Foto ${staffName} berhasil di-push ke GitHub & langsung sinkron di HP!`);
-        render();
-      }
-    } else {
-      openModal(`
-        <div class="modal-header">
-          <h2 class="modal-title">Foto Tersimpan di Browser Ini</h2>
-          <button class="modal-close" data-action="close-modal" aria-label="Tutup">×</button>
-        </div>
-        <div class="modal-body">
-          <p style="margin:0;color:var(--text-secondary);">
-            Foto baru untuk <strong>${escapeHtml(staffName)}</strong> sudah tampil di perangkat ini. Untuk mengirimkannya ke <strong>HP dan browser lain</strong> secara otomatis, hubungkan <strong>Sinkronisasi GitHub</strong> sekali saja (foto lokal ini akan langsung ikut terpublikasi otomatis!).
-          </p>
-        </div>
-        <div class="modal-footer">
-          <button class="btn btn-secondary" data-action="close-modal">Nanti Saja</button>
-          <button class="btn btn-primary" data-action="open-cloud-settings">Hubungkan GitHub Sync →</button>
-        </div>
-      `);
-    }
   } catch (err) {
     showToast(`Gagal mengubah foto: ${err.message}`, { error: true });
   } finally {

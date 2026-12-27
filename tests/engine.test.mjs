@@ -146,7 +146,8 @@ test('Real Dashboard 2 sheets.json resolves 5 staff photos, Bolttech target, and
 
   for (const s of bundle.staff) {
     assert.ok(s.photoUrl.startsWith('assets/staff/'), `Expected local photo for ${s.name}, got ${s.photoUrl}`);
-    const fullPath = path.join(__dirname, '..', s.photoUrl);
+    const cleanRelPath = s.photoUrl.split('?')[0];
+    const fullPath = path.join(__dirname, '..', cleanRelPath);
     assert.ok(fs.existsSync(fullPath), `Photo file missing: ${fullPath}`);
   }
 
