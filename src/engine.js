@@ -1,16 +1,26 @@
 /**
  * Pure, deterministic Sales Incentive Estimation Engine (Staff-Centric).
  *
- * Rules:
- *  - Active 5 incentive categories: iPhone (Rp/unit), iPad (Rp/unit), MacBook (Rp/unit),
- *    Aksesoris incl. Apple Watch & lainnya (% revenue), Bolttech (% revenue tiered by
- *    Store Bolttech Achievement %).
- *  - Non-eligible products (e.g., Operator) are cleanly excluded from incentive calculation.
- *  - Per-staff estimation focus: computes complete individual staff breakdowns, daily series,
- *    and Bolttech tier simulations without emphasizing a store-wide accumulated incentive total.
+ * Includes:
+ *  - Active 5 categories: iPhone (Rp/unit), iPad (Rp/unit), MacBook (Rp/unit),
+ *    Aksesoris incl. Watch (% revenue), Bolttech (% revenue by Store Bolttech tier).
+ *  - Run-rate Estimate Closing (Actual MtD / daysElapsed * daysInMonth) for Store & Staff.
+ *  - AR Bolttech (Bolttech Units / All Core Device Units [iPhone + iPad + MacBook] * 100%)
+ *    for both Store and each individual Staff member.
+ *  - Per-staff Daily Actual Sales & Daily Incentive tracking + Daily Summary metrics.
+ *  - Supportive, actionable insights tailored for Store and for each Staff member.
  */
 
-import { formatIDR, formatNumber, formatRatePercent, getDaysInMonth } from './formatters.js';
+import {
+  formatCompactIDR,
+  formatDateID,
+  formatIDR,
+  formatNumber,
+  formatPercent,
+  formatRatePercent,
+  getCurrentMonthKey,
+  getDaysInMonth
+} from './formatters.js';
 import { resolveStaffPhotoUrl } from './sheets-adapter.js';
 
 export function sortTiers(tiers = []) {
@@ -38,7 +48,7 @@ export function validateConfig(config) {
     errors.push('Minimal harus terdapat 1 tier pencapaian Bolttech toko.');
   } else {
     if (Number(tiers[0].minPct) > 0) {
-      warnings.push(`Tier terendah dimulai dari ${tiers[0].minPct}%. Pencapaian di bawah ${tiers[0].minPct}% tidak akan mendapat tier.`);
+      warnings.push(`Tier terendah dimulai dari ${tiers[0].minPct}%.`);
     }
     for (let i = 0; i < tiers.length; i++) {
       const t = tiers[i];
@@ -91,15 +101,11 @@ export function validateConfig(config) {
       }
     }
     if (missingRateCells > 0) {
-      warnings.push(`Terdapat ${missingRateCells} sel rate insentif (Produk × Tipe Penjualan × Tier) yang belum diisi.`);
+      warnings.push(`Terdapat ${missingRateCells} sel rate insentif yang belum diisi.`);
     }
   }
 
-  return {
-    valid: errors.length === 0,
-    errors,
-    warnings
-  };
+  return { valid: errors.length === 0, errors, warnings };
 }
 
 export function resolveActiveTier(achievementPct, tiers = []) {
@@ -123,11 +129,6 @@ export function resolveActiveTier(achievementPct, tiers = []) {
   return { tier: null, index: -1, nextTier: sorted[0] || null };
 }
 
-/**
- * Matches a transaction strictly against configured incentive products.
- * Returns null for non-eligible products (e.g., Operator) so they are excluded
- * cleanly without generating bogus incentives.
- */
 export function matchProductRule(tx, products = []) {
   if (!products.length) return null;
 
@@ -177,11 +178,162 @@ export function getTransactionSalesAmount(tx, salesValueBasis = 'Gross') {
   return Number(tx.grossAmount ?? tx.srpAmount ?? 0) || 0;
 }
 
+function computeDaysElapsed(monthKey, validRows, daysInMonth) {
+  const currentMonth = getCurrentMonthKey();
+  if (monthKey < currentMonth) return daysInMonth;
+  let maxTxDay = 0;
+  for (const r of validRows) {
+    const d = Number(String(r.date || '').slice(8, 10));
+    if (d > maxTxDay) maxTxDay = d;
+  }
+  if (monthKey === currentMonth) {
+    const todayDay = new Date().getDate();
+    return Math.min(daysInMonth, Math.max(1, maxTxDay || todayDay));
+  }
+  return Math.max(1, maxTxDay || 1);
+}
+
+/**
+ * Generates supportive, motivating coaching insights for an individual staff member.
+ */
+function buildStaffInsights(member, summary, remainingDays) {
+  const firstName = member.staffName.split(' ')[0];
+  const insights = [];
+
+  // 1. Apresiasi Kekuatan Utama (Strengths & Momentum)
+  const sortedProds = [...member.byProduct].sort((a, b) => b.estimatedIncentive - a.estimatedIncentive);
+  const topProd = sortedProds[0];
+  if (member.arBolttechPct >= 40) {
+    insights.push({
+      tag: 'Apresiasi Utama',
+      tone: 'success',
+      title: `AR Bolttech ${firstName} sangat kuat (${formatPercent(member.arBolttechPct, 1)})`,
+      body: `Dari ${formatNumber(member.coreDeviceUnits)} device (iPhone/iPad/MacBook), ${formatNumber(member.bolttechUnits)} unit berhasil diproteksi Bolttech. Pertahankan kebiasaan penawaran proteksi di setiap transaksi device!`
+    });
+  } else if (topProd && topProd.estimatedIncentive > 0) {
+    insights.push({
+      tag: 'Kekuatan Utama',
+      tone: 'success',
+      title: `Kontribusi terkuat di ${topProd.category} (${formatIDR(topProd.estimatedIncentive)})`,
+      body: `${firstName} sudah membukukan ${formatIDR(member.totalSales)} penjualan bulan ini dengan kontribusi ${formatPercent(member.contributionPct, 1)} terhadap toko. Ritme penjualan yang solid untuk terus ditingkatkan.`
+    });
+  } else {
+    insights.push({
+      tag: 'Mulai Momentum',
+      tone: 'accent',
+      title: `Peluang terbuka lebar untuk ${firstName}`,
+      body: `Setiap penjualan iPhone/iPad (Rp 8rb/unit), MacBook (Rp 25rb/unit), Aksesoris (1%), dan Bolttech langsung menambah estimasi insentif pribadi Anda secara real-time.`
+    });
+  }
+
+  // 2. Peluang Peningkatan Bolttech & AR
+  const unattachedDevices = Math.max(0, member.coreDeviceUnits - member.bolttechUnits);
+  const nextScenario = member.bolttechTierScenarios.find((s) => s.tierId === summary.nextTier?.id);
+  if (nextScenario && member.bolttechRevenue > 0) {
+    const uplift = nextScenario.projectedBolttechIncentive - member.bolttechIncentive;
+    insights.push({
+      tag: 'Peluang Lonjakan Insentif',
+      tone: 'accent',
+      title: `Naik ke tier ${nextScenario.tierLabel} menambah +${formatIDR(uplift)} untuk ${firstName}`,
+      body: `Jika Bolttech toko tembus ${nextScenario.tierLabel} (${formatRatePercent(nextScenario.rate)}), estimasi Bolttech ${firstName} otomatis naik menjadi ${formatIDR(nextScenario.projectedBolttechIncentive)} (total pribadi ${formatIDR(nextScenario.projectedTotalIncentive)}).`
+    });
+  } else if (unattachedDevices > 0) {
+    insights.push({
+      tag: 'Fokus AR Bolttech',
+      tone: 'accent',
+      title: `Masih ada ${formatNumber(unattachedDevices)} device yang bisa didorong proteksi`,
+      body: `AR Bolttech ${firstName} saat ini ${formatPercent(member.arBolttechPct, 1)} (${member.bolttechUnits}/${member.coreDeviceUnits} device). Menawarkan Bolttech di setiap serah terima iPhone, iPad, & MacBook menjadi cara tercepat mengangkat AR sekaligus tier toko.`
+    });
+  }
+
+  // 3. Fokus Sisa Hari / Aksesoris & Core
+  if (remainingDays > 0) {
+    const dailyTargetCore = Math.max(1, Math.ceil((member.coreDeviceUnits / Math.max(1, summary.daysElapsed)) * 1.15));
+    const aksShare = member.totalSales > 0 ? (member.byProduct.find((p) => p.category === 'Aksesoris')?.sales || 0) / member.totalSales * 100 : 0;
+    insights.push({
+      tag: `Fokus ${remainingDays} Hari Tersisa`,
+      tone: 'neutral',
+      title: aksShare < 5
+        ? `Bundling aksesoris & Watch bisa mendongkrak insentif harian`
+        : `Jaga konsistensi ${dailyTargetCore}+ device/hari menuju closing`,
+      body: aksShare < 5
+        ? `Aksesoris (termasuk Apple Watch) memberi insentif langsung 1% dari revenue tanpa syarat tier. Menambahkan adapter, case, atau Watch di setiap penjualan device akan terasa langsung di hasil akhir ${firstName}.`
+        : `Dengan rata-rata ${formatCompactIDR(member.dailySummary.avgSalesPerActiveDay)} per hari aktif, proyeksi closing ${firstName} berada di ${formatCompactIDR(member.estimatedClosingSales)}. Teruskan momentum positif hingga akhir bulan!`
+    });
+  } else {
+    insights.push({
+      tag: 'Rekap Penutupan Bulan',
+      tone: 'neutral',
+      title: `Total ${formatNumber(member.dailySummary.activeDays)} hari aktif dengan peak ${formatCompactIDR(member.dailySummary.peakSalesDay?.sales || 0)}`,
+      body: `Terima kasih atas konsistensi ${firstName} sepanjang bulan ini. Jadikan performa terbaik di tanggal ${member.dailySummary.peakSalesDay ? formatDateID(member.dailySummary.peakSalesDay.date) : '-'} sebagai standar baru di bulan berikutnya.`
+    });
+  }
+
+  return insights;
+}
+
+/**
+ * Generates concise, actionable Store-level insights for the streamlined Dashboard.
+ */
+function buildStoreInsights(summary, teamSummary) {
+  const insights = [];
+  const { remainingDays, bolttechEstimatePct, bolttechAchievementPct, nextTier, bolttechSalesToNextTier, arBolttechPct, totalCoreDeviceUnits, bolttechStoreUnits } = summary;
+
+  // 1. Bolttech Tier & Estimate Closing Insight
+  if (nextTier && bolttechSalesToNextTier > 0) {
+    const dailyBoltNeeded = remainingDays > 0 ? bolttechSalesToNextTier / remainingDays : bolttechSalesToNextTier;
+    insights.push({
+      tag: 'Peluang Tier Bolttech',
+      tone: bolttechEstimatePct >= Number(nextTier.minPct) ? 'success' : 'accent',
+      title: bolttechEstimatePct >= Number(nextTier.minPct)
+        ? `On-track menembus tier ${nextTier.label} (Est. ${formatPercent(bolttechEstimatePct, 1)})`
+        : `Butuh ${formatCompactIDR(bolttechSalesToNextTier)} lagi untuk naik ke tier ${nextTier.label}`,
+      body: remainingDays > 0
+        ? `Dengan ${remainingDays} hari tersisa, toko hanya perlu rata-rata ${formatIDR(dailyBoltNeeded)}/hari revenue Bolttech untuk mengunci tier ${nextTier.label} bagi seluruh staff.`
+        : `Pencapaian akhir Bolttech berada di ${formatPercent(bolttechAchievementPct, 1)} (${formatIDR(summary.bolttechStoreSales)} dari target ${formatIDR(summary.bolttechTarget)}).`
+    });
+  } else {
+    insights.push({
+      tag: 'Tier Bolttech Tertinggi',
+      tone: 'success',
+      title: `Luar biasa! Bolttech toko sudah di tier puncak (${formatPercent(bolttechAchievementPct, 1)})`,
+      body: `Seluruh staff kini menikmati rate Bolttech tertinggi (${formatRatePercent(summary.activeBolttechRate)}). Pertahankan AR Bolttech agar pencapaian terus melampaui target.`
+    });
+  }
+
+  // 2. Store AR Bolttech Insight
+  const topArStaff = [...teamSummary].filter((m) => m.coreDeviceUnits >= 5).sort((a, b) => b.arBolttechPct - a.arBolttechPct)[0];
+  const unattachedStore = Math.max(0, totalCoreDeviceUnits - bolttechStoreUnits);
+  insights.push({
+    tag: 'Attach Rate (AR) Bolttech',
+    tone: arBolttechPct >= 40 ? 'success' : 'accent',
+    title: `AR Bolttech toko ${formatPercent(arBolttechPct, 1)} (${bolttechStoreUnits} dari ${totalCoreDeviceUnits} device)`,
+    body: topArStaff
+      ? `Benchmark terbaik saat ini: ${topArStaff.staffName} (${formatPercent(topArStaff.arBolttechPct, 1)}). Masih ada ${formatNumber(unattachedStore)} unit device non-Bolttech yang bisa dijadikan fokus sharing teknik penawaran tim.`
+      : `Masih tersedia ${formatNumber(unattachedStore)} peluang attach Bolttech pada transaksi Core device bulan ini.`
+  });
+
+  // 3. Overall Store Run-Rate Insight
+  const storeEstPct = summary.storeEstimatePct;
+  const dailyStoreNeeded = remainingDays > 0 && summary.remainingTarget > 0 ? summary.remainingTarget / remainingDays : 0;
+  insights.push({
+    tag: 'Pace Target Toko',
+    tone: storeEstPct >= 100 ? 'success' : 'neutral',
+    title: `Est. Closing Toko ${formatCompactIDR(summary.storeEstimateClosing)} (${formatPercent(storeEstPct, 1)} dari target)`,
+    body: remainingDays > 0 && summary.remainingTarget > 0
+      ? `Sisa ${remainingDays} hari di bulan berjalan. Pace yang dibutuhkan untuk 100% target toko adalah ${formatCompactIDR(dailyStoreNeeded)}/hari — optimalkan closing iPhone, iPad, MacBook beserta bundling aksesoris & Bolttech.`
+      : `Actual MtD toko telah mencapai ${formatIDR(summary.totalSales)} (${formatPercent(summary.achievementPct, 1)} terhadap target ${formatCompactIDR(summary.storeTarget)}).`
+  });
+
+  return insights;
+}
+
 export function calculateMonthEstimate({
   monthKey,
   transactions = [],
   config,
-  simulatedBolttechPct = null
+  simulatedBolttechPct = null,
+  customPhotosMap = {}
 }) {
   const validation = validateConfig(config);
   const salesValueBasis = config?.salesValueBasis || 'Gross';
@@ -210,7 +362,7 @@ export function calculateMonthEstimate({
     monthTransactions.push(tx);
   }
 
-  // 2. Separate valid vs excluded (cancelled / deleted / negative returns)
+  // 2. Separate valid vs excluded
   const validRows = [];
   const excludedRows = [];
 
@@ -232,20 +384,29 @@ export function calculateMonthEstimate({
     }
   }
 
-  // 3. Store Overall Sales & Store Bolttech Achievement %
+  // 3. Calendar Progress (Days Elapsed vs Days In Month for Run-Rate Estimate)
+  const daysInMonth = getDaysInMonth(monthKey);
+  const daysElapsed = computeDaysElapsed(monthKey, validRows, daysInMonth);
+  const remainingDays = Math.max(0, daysInMonth - daysElapsed);
+  const runRateFactor = daysElapsed > 0 ? daysInMonth / daysElapsed : 1;
+
+  // 4. Store Overall & Bolttech MtD + Estimate + AR Bolttech
   const totalSales = validRows.reduce((acc, tx) => acc + tx.resolvedAmount, 0);
   const totalUnitsSold = validRows.reduce((acc, tx) => acc + tx.quantity, 0);
   const achievementPct = storeTarget > 0 ? (totalSales / storeTarget) * 100 : 0;
+  const storeEstimateClosing = totalSales * runRateFactor;
+  const storeEstimatePct = storeTarget > 0 ? (storeEstimateClosing / storeTarget) * 100 : 0;
   const remainingTarget = Math.max(0, storeTarget - totalSales);
   const surplusTarget = Math.max(0, totalSales - storeTarget);
 
-  // Store Bolttech Sales (all valid Bolttech transactions across the store)
   const bolttechRows = validRows.filter(
     (tx) => tx.matchedRule?.id === 'prod_bolttech' || String(tx.category || '').toLowerCase() === 'bolttech'
   );
   const bolttechStoreSales = bolttechRows.reduce((acc, tx) => acc + tx.resolvedAmount, 0);
   const bolttechStoreUnits = bolttechRows.reduce((acc, tx) => acc + tx.quantity, 0);
   const bolttechAchievementPct = bolttechTarget > 0 ? (bolttechStoreSales / bolttechTarget) * 100 : 0;
+  const bolttechEstimateClosing = bolttechStoreSales * runRateFactor;
+  const bolttechEstimatePct = bolttechTarget > 0 ? (bolttechEstimateClosing / bolttechTarget) * 100 : 0;
   const bolttechRemaining = Math.max(0, bolttechTarget - bolttechStoreSales);
 
   const isSimulated = simulatedBolttechPct !== null && simulatedBolttechPct !== undefined && Number.isFinite(Number(simulatedBolttechPct));
@@ -257,17 +418,16 @@ export function calculateMonthEstimate({
     ? Math.max(0, (Number(nextTier.minPct) / 100) * bolttechTarget - bolttechStoreSales)
     : 0;
 
-  // Determine headline Bolttech active rate for UI display
   const bolttechRule = products.find((p) => p.id === 'prod_bolttech' || String(p.category || '').toLowerCase() === 'bolttech');
   const activeBolttechRate = bolttechRule && activeTier
     ? Number(bolttechRule.rates?.reguler?.[activeTier.id] ?? Object.values(bolttechRule.rates || {})[0]?.[activeTier.id] ?? 0)
     : 0;
 
-  // 4. Per-transaction incentive calculation
+  // 5. Per-transaction calculation
   let eligibleTransactionCount = 0;
   let nonEligibleTransactionCount = 0;
   let unconfiguredTxCount = 0;
-  let coreUnits = { iPhone: 0, iPad: 0, MacBook: 0 };
+  const coreUnits = { iPhone: 0, iPad: 0, MacBook: 0 };
   const posSet = new Set();
 
   const calculatedTransactions = validRows.map((tx) => {
@@ -355,8 +515,11 @@ export function calculateMonthEstimate({
     };
   });
 
-  // 5. Daily trend series (Store sales by day)
-  const daysInMonth = getDaysInMonth(monthKey);
+  const totalCoreDeviceUnits = coreUnits.iPhone + coreUnits.iPad + coreUnits.MacBook;
+  // AR Bolttech = (Bolttech Units / All Core Device Units [iPhone + iPad + MacBook]) * 100%
+  const arBolttechPct = totalCoreDeviceUnits > 0 ? (bolttechStoreUnits / totalCoreDeviceUnits) * 100 : 0;
+
+  // 6. Store Daily Series
   const dailyMap = new Map();
   for (let d = 1; d <= daysInMonth; d++) {
     const iso = `${monthKey}-${String(d).padStart(2, '0')}`;
@@ -386,7 +549,7 @@ export function calculateMonthEstimate({
     return { ...d, cumulativeSales: runningSales };
   });
 
-  // 6. Staff-Centric Incentive Summary (with per-staff daily series & 5-category cards)
+  // 7. Staff-Centric Aggregation (with AR Bolttech, Daily Actual Sales, Daily Summary & Insights)
   const teamMap = new Map();
   const orderedProductCategories = products.filter((p) => p.active !== false).map((p) => p.category);
 
@@ -397,10 +560,14 @@ export function calculateMonthEstimate({
       map.set(iso, {
         day: d,
         date: iso,
-        sales: 0,
+        actualSales: 0,
+        cumulativeSales: 0,
+        eligibleSales: 0,
         incentive: 0,
         cumulativeIncentive: 0,
         units: 0,
+        coreUnits: 0,
+        bolttechUnits: 0,
         transactions: 0,
         coreIncentive: 0,
         aksesorisIncentive: 0,
@@ -408,6 +575,12 @@ export function calculateMonthEstimate({
       });
     }
     return map;
+  }
+
+  function resolveMemberPhoto(name, rawUrl) {
+    const key = String(name || '').trim().toLowerCase();
+    if (customPhotosMap && customPhotosMap[key]) return customPhotosMap[key];
+    return resolveStaffPhotoUrl(name, rawUrl);
   }
 
   function initMember(member) {
@@ -429,18 +602,21 @@ export function calculateMonthEstimate({
         estimatedIncentive: 0
       });
     }
+    const key = String(member.name || '').trim().toLowerCase();
     return {
       id: member.id || member.name,
       nik: member.nik || '',
       staffName: member.name,
       position: member.position || 'Sales / ERO',
       active: member.active !== false,
-      photoUrl: resolveStaffPhotoUrl(member.name, member.photoUrl),
+      photoUrl: resolveMemberPhoto(member.name, member.photoUrl),
+      hasCustomPhoto: Boolean(customPhotosMap && customPhotosMap[key]),
       totalSales: 0,
       eligibleSales: 0,
       transactionCount: 0,
       eligibleTxCount: 0,
       unitsSold: 0,
+      coreDeviceUnits: 0,
       contributionPct: 0,
       estimatedIncentive: 0,
       coreIncentive: 0,
@@ -476,18 +652,43 @@ export function calculateMonthEstimate({
     m.unitsSold += tx.quantity;
     m.transactions.push(tx);
 
+    // Track actual daily sales for ALL valid transactions of this staff
+    const dBucket = m.dailyMap.get(tx.date);
+    if (dBucket) {
+      dBucket.actualSales += tx.resolvedAmount;
+      dBucket.transactions += 1;
+      dBucket.units += tx.quantity;
+    }
+
     if (tx.eligible) {
       m.eligibleSales += tx.resolvedAmount;
       m.eligibleTxCount += 1;
       m.estimatedIncentive += tx.estimatedIncentive;
 
       const cat = tx.trace.productCategory;
-      if (['iPhone', 'iPad', 'MacBook'].includes(cat)) m.coreIncentive += tx.estimatedIncentive;
-      else if (cat === 'Aksesoris') m.aksesorisIncentive += tx.estimatedIncentive;
-      else if (cat === 'Bolttech') {
+      if (['iPhone', 'iPad', 'MacBook'].includes(cat)) {
+        m.coreIncentive += tx.estimatedIncentive;
+        m.coreDeviceUnits += tx.quantity;
+        if (dBucket) {
+          dBucket.coreIncentive += tx.estimatedIncentive;
+          dBucket.coreUnits += tx.quantity;
+        }
+      } else if (cat === 'Aksesoris') {
+        m.aksesorisIncentive += tx.estimatedIncentive;
+        if (dBucket) dBucket.aksesorisIncentive += tx.estimatedIncentive;
+      } else if (cat === 'Bolttech') {
         m.bolttechIncentive += tx.estimatedIncentive;
         m.bolttechRevenue += tx.resolvedAmount;
         m.bolttechUnits += tx.quantity;
+        if (dBucket) {
+          dBucket.bolttechIncentive += tx.estimatedIncentive;
+          dBucket.bolttechUnits += tx.quantity;
+        }
+      }
+
+      if (dBucket) {
+        dBucket.eligibleSales += tx.resolvedAmount;
+        dBucket.incentive += tx.estimatedIncentive;
       }
 
       if (!m.byProductMap.has(cat)) {
@@ -527,30 +728,71 @@ export function calculateMonthEstimate({
       bst.units += tx.quantity;
       bst.transactions += 1;
       bst.estimatedIncentive += tx.estimatedIncentive;
-
-      const dBucket = m.dailyMap.get(tx.date);
-      if (dBucket) {
-        dBucket.sales += tx.resolvedAmount;
-        dBucket.incentive += tx.estimatedIncentive;
-        dBucket.units += tx.quantity;
-        dBucket.transactions += 1;
-        if (['iPhone', 'iPad', 'MacBook'].includes(cat)) dBucket.coreIncentive += tx.estimatedIncentive;
-        else if (cat === 'Aksesoris') dBucket.aksesorisIncentive += tx.estimatedIncentive;
-        else if (cat === 'Bolttech') dBucket.bolttechIncentive += tx.estimatedIncentive;
-      }
     }
   }
+
+  const summaryObj = {
+    daysInMonth,
+    daysElapsed,
+    remainingDays,
+    totalSales,
+    eligibleTotalSales: 0,
+    storeTarget,
+    achievementPct,
+    storeEstimateClosing,
+    storeEstimatePct,
+    remainingTarget,
+    surplusTarget,
+    bolttechStoreSales,
+    bolttechStoreUnits,
+    bolttechTarget,
+    bolttechAchievementPct,
+    bolttechEstimateClosing,
+    bolttechEstimatePct,
+    effectiveBolttechPct,
+    bolttechRemaining,
+    activeBolttechRate,
+    bolttechSalesToNextTier,
+    totalCoreDeviceUnits,
+    arBolttechPct,
+    validTransactionCount: calculatedTransactions.length,
+    eligibleTransactionCount,
+    nonEligibleTransactionCount,
+    excludedTransactionCount: excludedRows.length,
+    duplicateCount,
+    uniquePosCount: posSet.size,
+    totalUnitsSold,
+    coreUnits,
+    activeTier,
+    nextTier,
+    unconfiguredTxCount
+  };
 
   const teamSummary = Array.from(teamMap.values())
     .filter((m) => m.active || m.transactionCount > 0)
     .map((m) => {
       let runningInc = 0;
+      let runningStaffSales = 0;
       const staffDailySeries = Array.from(m.dailyMap.values()).map((d) => {
         runningInc += d.incentive;
-        return { ...d, cumulativeIncentive: runningInc };
+        runningStaffSales += d.actualSales;
+        return { ...d, cumulativeIncentive: runningInc, cumulativeSales: runningStaffSales };
       });
 
-      // Compute Bolttech tier what-if table for this individual staff
+      const activeDailyRows = staffDailySeries.filter((d) => d.actualSales > 0 || d.incentive > 0);
+      const activeDays = activeDailyRows.length;
+      const avgSalesPerActiveDay = activeDays > 0 ? m.totalSales / activeDays : 0;
+      const avgIncentivePerActiveDay = activeDays > 0 ? m.estimatedIncentive / activeDays : 0;
+      const peakSalesDay = activeDailyRows.length
+        ? activeDailyRows.reduce((best, cur) => (cur.actualSales > best.actualSales ? cur : best), activeDailyRows[0])
+        : null;
+      const peakIncentiveDay = activeDailyRows.length
+        ? activeDailyRows.reduce((best, cur) => (cur.incentive > best.incentive ? cur : best), activeDailyRows[0])
+        : null;
+
+      const arBolttechMemberPct = m.coreDeviceUnits > 0 ? (m.bolttechUnits / m.coreDeviceUnits) * 100 : 0;
+      const estimatedClosingSales = m.totalSales * runRateFactor;
+
       const bolttechTierScenarios = tiers.map((t) => {
         const rate = bolttechRule ? Number(bolttechRule.rates?.reguler?.[t.id] ?? 0) : 0;
         const projBolttech = m.bolttechRevenue * (rate / 100);
@@ -568,18 +810,22 @@ export function calculateMonthEstimate({
         .filter((cat) => m.byProductMap.has(cat))
         .map((cat) => m.byProductMap.get(cat));
 
-      return {
+      const builtMember = {
         id: m.id,
         nik: m.nik,
         staffName: m.staffName,
         position: m.position,
         active: m.active,
         photoUrl: m.photoUrl,
+        hasCustomPhoto: m.hasCustomPhoto,
         totalSales: m.totalSales,
+        estimatedClosingSales,
         eligibleSales: m.eligibleSales,
         transactionCount: m.transactionCount,
         eligibleTxCount: m.eligibleTxCount,
         unitsSold: m.unitsSold,
+        coreDeviceUnits: m.coreDeviceUnits,
+        arBolttechPct: arBolttechMemberPct,
         contributionPct: totalSales > 0 ? (m.totalSales / totalSales) * 100 : 0,
         estimatedIncentive: m.estimatedIncentive,
         coreIncentive: m.coreIncentive,
@@ -589,23 +835,28 @@ export function calculateMonthEstimate({
         bolttechUnits: m.bolttechUnits,
         bolttechTierScenarios,
         dailySeries: staffDailySeries,
+        dailySummary: {
+          activeDays,
+          avgSalesPerActiveDay,
+          avgIncentivePerActiveDay,
+          peakSalesDay,
+          peakIncentiveDay,
+          activeDailyRows: [...activeDailyRows].reverse()
+        },
         byProduct,
         bySalesType: Array.from(m.bySalesTypeMap.values()).sort((a, b) => b.estimatedIncentive - a.estimatedIncentive),
         transactions: m.transactions.sort((a, b) => b.date.localeCompare(a.date))
       };
+
+      builtMember.insights = buildStaffInsights(builtMember, summaryObj, remainingDays);
+      return builtMember;
     })
     .sort((a, b) => b.estimatedIncentive - a.estimatedIncentive || b.totalSales - a.totalSales);
 
-  // 7. Category Summary (focused on the 5 active incentive categories)
+  // 8. Category Summary
   const catMap = new Map();
   for (const p of products.filter((x) => x.active !== false)) {
-    catMap.set(p.category, {
-      category: p.category,
-      totalSales: 0,
-      unitsSold: 0,
-      transactionCount: 0,
-      sharePct: 0
-    });
+    catMap.set(p.category, { category: p.category, totalSales: 0, unitsSold: 0, transactionCount: 0, sharePct: 0 });
   }
   let eligibleTotalSales = 0;
   for (const tx of calculatedTransactions) {
@@ -620,43 +871,21 @@ export function calculateMonthEstimate({
     c.unitsSold += tx.quantity;
     c.transactionCount += 1;
   }
+  summaryObj.eligibleTotalSales = eligibleTotalSales;
 
   const categorySummary = Array.from(catMap.values())
     .map((c) => ({ ...c, sharePct: eligibleTotalSales > 0 ? (c.totalSales / eligibleTotalSales) * 100 : 0 }))
     .sort((a, b) => b.totalSales - a.totalSales);
+
+  const storeInsights = buildStoreInsights(summaryObj, teamSummary);
 
   return {
     monthKey,
     salesValueBasis,
     isSimulated,
     simulatedBolttechPct: isSimulated ? effectiveBolttechPct : null,
-    summary: {
-      totalSales,
-      eligibleTotalSales,
-      storeTarget,
-      achievementPct,
-      remainingTarget,
-      surplusTarget,
-      bolttechStoreSales,
-      bolttechStoreUnits,
-      bolttechTarget,
-      bolttechAchievementPct,
-      effectiveBolttechPct,
-      bolttechRemaining,
-      activeBolttechRate,
-      bolttechSalesToNextTier,
-      validTransactionCount: calculatedTransactions.length,
-      eligibleTransactionCount,
-      nonEligibleTransactionCount,
-      excludedTransactionCount: excludedRows.length,
-      duplicateCount,
-      uniquePosCount: posSet.size,
-      totalUnitsSold,
-      coreUnits,
-      activeTier,
-      nextTier,
-      unconfiguredTxCount
-    },
+    summary: summaryObj,
+    storeInsights,
     dailySeries,
     teamSummary,
     categorySummary,

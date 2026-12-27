@@ -1,16 +1,18 @@
 /**
- * Halaman Staff (Insentif per Staff) — Redesign dengan:
- *  - Toggle cepat untuk masing-masing staff lengkap dengan Foto Staff (dari Drive Foto Staff)
- *  - Mode 1 Layar Full (Fullscreen Spotlight Presentation) untuk tiap staff
- *  - 5 Kartu Kategori Insentif (iPhone, iPad, MacBook, Aksesoris + Watch, Bolttech)
- *  - Grafik interaktif: Komposisi Insentif, Tren Harian/Kumulatif Staff, & Proyeksi 4 Tier Bolttech
- *  - Tanpa akumulasi insentif total toko (murni per staff).
+ * Halaman Staff (Insentif per Staff) — Redesign lengkap dengan:
+ *  - Foto staff lebih besar & dapat diubah langsung di website (auto-resize, tersimpan persisten)
+ *  - Toggle cepat per staff & Mode 1 Layar Full (Fullscreen Spotlight)
+ *  - AR Bolttech per staff (Bolttech ÷ All Core Device [iPhone + iPad + MacBook])
+ *  - Dual Grafik Harian berdampingan: Daily Trend Insentif + Daily Sales Actual
+ *  - Bagan Summary Penjualan & Insentif Harian di bawah grafik
+ *  - Insight Suportif & Motivasi Personal untuk mendorong angka masing-masing staff
  */
 
 import {
   renderStaffBolttechTierChart,
   renderStaffComparisonChart,
-  renderStaffDailyChart,
+  renderStaffDailyIncentiveChart,
+  renderStaffDailySalesChart,
   renderStaffIncentiveMixChart
 } from '../charts.js';
 import {
@@ -26,12 +28,13 @@ import {
 } from '../formatters.js';
 
 export function renderAvatarHtml(member, sizeClass = '') {
-  const initials = escapeHtml(getInitials(member.staffName || member.name));
+  const name = member.staffName || member.name || '';
+  const initials = escapeHtml(getInitials(name));
   if (member.photoUrl) {
     return `
       <span class="avatar-photo ${sizeClass}">
         <img src="${escapeHtml(member.photoUrl)}"
-             alt="Foto ${escapeHtml(member.staffName || member.name)}"
+             alt="Foto ${escapeHtml(name)}"
              loading="lazy"
              onerror="this.style.display='none';this.nextElementSibling.style.display='grid';" />
         <span class="avatar-fallback">${initials}</span>
@@ -77,10 +80,26 @@ function renderStaffToggleBar({ teamSummary, selectedStaff, isFullscreen }) {
   `;
 }
 
-function renderSingleStaffSpotlight({ estimate, member, uiState, isFullscreen }) {
+function renderInsightCards(insights = []) {
+  return `
+    <div class="insights-grid">
+      ${insights.map((ins) => `
+        <article class="insight-card tone-${escapeHtml(ins.tone || 'neutral')}">
+          <div class="insight-tag">${escapeHtml(ins.tag)}</div>
+          <h3 class="insight-title">${escapeHtml(ins.title)}</h3>
+          <p class="insight-body">${escapeHtml(ins.body)}</p>
+        </article>
+      `).join('')}
+    </div>
+  `;
+}
+
+function renderSingleStaffSpotlight({ estimate, member, uiState }) {
   const { summary, isSimulated } = estimate;
-  const chartMode = uiState.staffChartMode || 'incentive';
+  const incChartMode = uiState.staffIncChartMode || 'daily';
+  const salesChartMode = uiState.staffSalesChartMode || 'daily';
   const catFilter = uiState.staffTxCategory || 'all';
+  const ds = member.dailySummary;
 
   const eligibleTx = member.transactions.filter((tx) => tx.eligible);
   const filteredTx = catFilter === 'all'
@@ -105,6 +124,23 @@ function renderSingleStaffSpotlight({ estimate, member, uiState, isFullscreen })
       </div>
     `;
   }).join('');
+
+  const dailySummaryTableRows = ds.activeDailyRows.length
+    ? ds.activeDailyRows.map((d) => {
+        const dayAr = d.coreUnits > 0 ? formatPercent((d.bolttechUnits / d.coreUnits) * 100, 1) : '-';
+        return `
+          <tr>
+            <td class="cell-primary tabular" style="white-space:nowrap">${escapeHtml(formatDateID(d.date))}</td>
+            <td class="num tabular cell-primary">${formatIDR(d.actualSales)}</td>
+            <td class="num tabular">${formatNumber(d.transactions)}</td>
+            <td class="num tabular">${formatNumber(d.coreUnits)}</td>
+            <td class="num tabular">${formatNumber(d.bolttechUnits)}</td>
+            <td class="num tabular">${escapeHtml(dayAr)}</td>
+            <td class="num tabular" style="color:var(--accent);font-weight:600;">${formatIDR(d.incentive)}</td>
+          </tr>
+        `;
+      }).join('')
+    : '<tr><td colspan="7" class="empty-state"><p>Belum ada aktivitas penjualan harian pada periode ini.</p></td></tr>';
 
   const txRowsHtml = filteredTx.length
     ? filteredTx.map((tx) => `
@@ -148,10 +184,29 @@ function renderSingleStaffSpotlight({ estimate, member, uiState, isFullscreen })
     <div class="stack-lg">
       ${simStrip}
 
-      <!-- Staff Spotlight Hero Card with Real Photo -->
+      <!-- Staff Spotlight Hero Card with Larger Editable Photo & AR Bolttech -->
       <div class="staff-hero-card">
         <div class="staff-hero-left">
-          ${renderAvatarHtml(member, 'xl')}
+          <div class="portrait-editor">
+            ${renderAvatarHtml(member, 'xl')}
+            <div class="portrait-actions">
+              <button class="btn btn-secondary btn-xs"
+                      data-action="change-staff-photo"
+                      data-staff="${escapeHtml(member.staffName)}"
+                      title="Ganti foto profil langsung dari perangkat">
+                Ubah Foto
+              </button>
+              ${member.hasCustomPhoto
+                ? `<button class="btn btn-ghost btn-xs"
+                           data-action="reset-staff-photo"
+                           data-staff="${escapeHtml(member.staffName)}"
+                           title="Kembalikan ke foto default Drive">
+                     Reset
+                   </button>`
+                : ''}
+            </div>
+          </div>
+
           <div class="staff-hero-info">
             <div class="page-eyebrow">
               ${escapeHtml(member.position)}${member.nik ? ` · NIK ${escapeHtml(member.nik)}` : ''} · ${escapeHtml(formatMonthID(estimate.monthKey))}
@@ -159,21 +214,22 @@ function renderSingleStaffSpotlight({ estimate, member, uiState, isFullscreen })
             <h1 class="staff-hero-name">${escapeHtml(member.staffName)}</h1>
             <div class="staff-hero-badges">
               <span class="badge badge-accent">Estimasi Pribadi</span>
-              <span class="badge badge-success">
-                Bolttech Toko: ${formatPercent(summary.effectiveBolttechPct, 1)} (${formatRatePercent(summary.activeBolttechRate)})
+              <span class="badge ${member.arBolttechPct >= 40 ? 'badge-success' : 'badge-neutral'} tabular"
+                    title="Attach Rate Bolttech = Unit Bolttech ÷ All Core Device (iPhone + iPad + MacBook)">
+                AR Bolttech: ${formatPercent(member.arBolttechPct, 1)} (${member.bolttechUnits}/${member.coreDeviceUnits} device)
               </span>
-              <span class="badge badge-neutral tabular">
-                Kontribusi Toko: ${formatPercent(member.contributionPct, 1)} · ${formatNumber(member.eligibleTxCount)} item insentif
+              <span class="badge badge-success">
+                Tier Bolttech Toko: ${formatRatePercent(summary.activeBolttechRate)} (${formatPercent(summary.effectiveBolttechPct, 1)})
               </span>
             </div>
           </div>
         </div>
 
         <div class="staff-hero-right">
-          <div class="staff-hero-est-label">Estimasi Insentif Bulan Ini</div>
+          <div class="staff-hero-est-label">Estimasi Insentif Pribadi</div>
           <div class="staff-hero-est-value tabular">${formatIDR(member.estimatedIncentive)}</div>
           <div class="staff-hero-est-sub tabular">
-            Total Penjualan Staff: <strong>${formatIDR(member.totalSales)}</strong>
+            Sales MtD: <strong>${formatIDR(member.totalSales)}</strong> · Est. Closing: <strong>${formatCompactIDR(member.estimatedClosingSales)}</strong>
           </div>
           <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap;">
             <button class="btn btn-secondary btn-sm" data-action="export-member-csv" data-staff="${escapeHtml(member.staffName)}">Export CSV Staff</button>
@@ -186,57 +242,140 @@ function renderSingleStaffSpotlight({ estimate, member, uiState, isFullscreen })
         ${fiveCardsHtml}
       </div>
 
-      <!-- Interactive Charts Grid -->
+      <!-- Dual Interactive Daily Charts: Daily Trend Insentif + Daily Sales Actual -->
       <div class="grid-2">
         <div class="card">
           <div class="card-header">
             <div>
-              <h2 class="card-title">Tren Harian ${escapeHtml(member.staffName.split(' ')[0])}</h2>
-              <p class="card-subtitle">Arahkan kursor pada batang/titik grafik untuk melihat rincian insentif per hari.</p>
+              <h2 class="card-title">Daily Trend Estimasi Insentif</h2>
+              <p class="card-subtitle">Pergerakan estimasi insentif harian ${escapeHtml(member.staffName.split(' ')[0])} (Core, Aksesoris, &amp; Bolttech).</p>
             </div>
             <div class="segmented">
-              <button class="segmented-btn ${chartMode === 'incentive' ? 'active' : ''}" data-action="set-staff-chart-mode" data-mode="incentive">Insentif</button>
-              <button class="segmented-btn ${chartMode === 'cumulative' ? 'active' : ''}" data-action="set-staff-chart-mode" data-mode="cumulative">Kumulatif</button>
-              <button class="segmented-btn ${chartMode === 'sales' ? 'active' : ''}" data-action="set-staff-chart-mode" data-mode="sales">Penjualan</button>
+              <button class="segmented-btn ${incChartMode === 'daily' ? 'active' : ''}" data-action="set-staff-inc-mode" data-mode="daily">Harian</button>
+              <button class="segmented-btn ${incChartMode === 'cumulative' ? 'active' : ''}" data-action="set-staff-inc-mode" data-mode="cumulative">Kumulatif</button>
             </div>
           </div>
-          ${renderStaffDailyChart(member.dailySeries, { mode: chartMode })}
+          ${renderStaffDailyIncentiveChart(member.dailySeries, { mode: incChartMode })}
         </div>
 
         <div class="card">
           <div class="card-header">
             <div>
+              <h2 class="card-title">Daily Sales Actual</h2>
+              <p class="card-subtitle">Nilai penjualan aktual ${escapeHtml(member.staffName.split(' ')[0])} setiap hari beserta garis rata-rata harian.</p>
+            </div>
+            <div class="segmented">
+              <button class="segmented-btn ${salesChartMode === 'daily' ? 'active' : ''}" data-action="set-staff-sales-mode" data-mode="daily">Harian</button>
+              <button class="segmented-btn ${salesChartMode === 'cumulative' ? 'active' : ''}" data-action="set-staff-sales-mode" data-mode="cumulative">Kumulatif</button>
+            </div>
+          </div>
+          ${renderStaffDailySalesChart(member.dailySeries, { mode: salesChartMode, avgDailySales: ds.avgSalesPerActiveDay })}
+        </div>
+      </div>
+
+      <!-- Bagan Summary Penjualan & Insentif Harian (di bawah grafik) -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Bagan Summary Harian ${escapeHtml(member.staffName)}</h2>
+            <p class="card-subtitle">Ringkasan performa harian MtD (${summary.daysElapsed} hari berjalan dari ${summary.daysInMonth} hari bulan ${escapeHtml(formatMonthID(estimate.monthKey))}).</p>
+          </div>
+        </div>
+
+        <div class="summary-strip-grid tabular">
+          <div class="summary-tile">
+            <span class="summary-tile-label">Hari Aktif Transaksi</span>
+            <strong class="summary-tile-val">${formatNumber(ds.activeDays)} hari</strong>
+            <span class="summary-tile-sub">Dari ${summary.daysElapsed} hari berjalan</span>
+          </div>
+          <div class="summary-tile">
+            <span class="summary-tile-label">Rata-rata Sales / Hari Aktif</span>
+            <strong class="summary-tile-val">${formatCompactIDR(ds.avgSalesPerActiveDay)}</strong>
+            <span class="summary-tile-sub">Est. Closing ${formatCompactIDR(member.estimatedClosingSales)}</span>
+          </div>
+          <div class="summary-tile">
+            <span class="summary-tile-label">Peak Sales Harian</span>
+            <strong class="summary-tile-val">${ds.peakSalesDay ? formatCompactIDR(ds.peakSalesDay.actualSales) : 'Rp 0'}</strong>
+            <span class="summary-tile-sub">${ds.peakSalesDay ? formatDateID(ds.peakSalesDay.date) : '-'}</span>
+          </div>
+          <div class="summary-tile">
+            <span class="summary-tile-label">AR Bolttech Staff</span>
+            <strong class="summary-tile-val" style="color:${member.arBolttechPct >= 40 ? 'var(--success)' : 'var(--accent)'}">${formatPercent(member.arBolttechPct, 1)}</strong>
+            <span class="summary-tile-sub">${member.bolttechUnits} Bolttech ÷ ${member.coreDeviceUnits} Core Device</span>
+          </div>
+          <div class="summary-tile">
+            <span class="summary-tile-label">Rata-rata Insentif / Hari Aktif</span>
+            <strong class="summary-tile-val" style="color:var(--accent)">${formatIDR(ds.avgIncentivePerActiveDay)}</strong>
+            <span class="summary-tile-sub">Peak ${ds.peakIncentiveDay ? formatIDR(ds.peakIncentiveDay.incentive) : 'Rp 0'}</span>
+          </div>
+          <div class="summary-tile">
+            <span class="summary-tile-label">Kontribusi ke Toko</span>
+            <strong class="summary-tile-val">${formatPercent(member.contributionPct, 1)}</strong>
+            <span class="summary-tile-sub">${formatNumber(member.transactionCount)} trx valid</span>
+          </div>
+        </div>
+
+        <div class="table-wrap" style="margin-top:18px;max-height:260px;overflow-y:auto;border:1px solid var(--border-hairline);border-radius:12px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Tanggal</th>
+                <th class="num">Actual Sales</th>
+                <th class="num">Trx</th>
+                <th class="num">Core Device</th>
+                <th class="num">Bolttech</th>
+                <th class="num">AR Harian</th>
+                <th class="num">Est. Insentif</th>
+              </tr>
+            </thead>
+            <tbody>${dailySummaryTableRows}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Insight Suportif & Motivasi Personal untuk Staff -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Insight &amp; Motivasi untuk ${escapeHtml(member.staffName)}</h2>
+            <p class="card-subtitle">Rekomendasi suportif berbasis angka aktual untuk membantu memaksimalkan pencapaian dan insentif bulan ini.</p>
+          </div>
+        </div>
+        ${renderInsightCards(member.insights)}
+      </div>
+
+      <!-- Komposisi 5 Kategori + Simulasi 4 Tier Bolttech -->
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <div>
               <h2 class="card-title">Komposisi Insentif 5 Kategori</h2>
-              <p class="card-subtitle">Proporsi estimasi insentif dari iPhone, iPad, MacBook, Aksesoris (+Watch), &amp; Bolttech.</p>
+              <p class="card-subtitle">Proporsi iPhone, iPad, MacBook, Aksesoris (+Watch), &amp; Bolttech.</p>
             </div>
           </div>
           ${renderStaffIncentiveMixChart(member.byProduct, member.estimatedIncentive)}
         </div>
-      </div>
 
-      <!-- Interactive Bolttech Store-Tier Simulator for this Staff -->
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">Simulasi Tier Bolttech Toko untuk ${escapeHtml(member.staffName)}</h2>
-            <p class="card-subtitle">
-              Revenue Bolttech staff ini: <strong class="tabular">${formatIDR(member.bolttechRevenue)}</strong> (${formatNumber(member.bolttechUnits)} unit).
-              Klik salah satu kartu tier di bawah untuk menyimulasikan estimasi insentif jika pencapaian Bolttech toko berada di tier tersebut.
-            </p>
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Simulasi Tier Bolttech Pribadi</h2>
+              <p class="card-subtitle">
+                Revenue Bolttech ${escapeHtml(member.staffName.split(' ')[0])}: <strong class="tabular">${formatIDR(member.bolttechRevenue)}</strong>. Klik tier untuk simulasi.
+              </p>
+            </div>
+            ${isSimulated ? '<button class="btn btn-ghost btn-sm" data-action="reset-simulation">Reset</button>' : ''}
           </div>
-          ${isSimulated
-            ? '<button class="btn btn-ghost btn-sm" data-action="reset-simulation">Kembali ke Aktual</button>'
-            : `<span class="badge badge-neutral tabular">Aktual Bolttech Toko: ${formatPercent(summary.bolttechAchievementPct, 2)}</span>`}
+          ${renderStaffBolttechTierChart(member.bolttechTierScenarios, member.bolttechRevenue)}
         </div>
-        ${renderStaffBolttechTierChart(member.bolttechTierScenarios, member.bolttechRevenue)}
       </div>
 
-      <!-- Filterable Traced Transactions Table -->
+      <!-- Rincian Transaksi & Rumus -->
       <div class="card" style="padding:0;overflow:hidden;">
         <div style="padding:20px 24px 14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
           <div>
             <h2 class="card-title">Rincian Transaksi &amp; Rumus (${formatNumber(filteredTx.length)})</h2>
-            <p class="card-subtitle">Menampilkan transaksi dalam 5 kategori insentif aktif beserta rumus perhitungan masing-masing baris.</p>
+            <p class="card-subtitle">Seluruh transaksi pada 5 kategori insentif aktif lengkap dengan rate &amp; rumus perhitungan.</p>
           </div>
           <div class="segmented" style="flex-wrap:wrap;">
             ${['all', 'iPhone', 'iPad', 'MacBook', 'Aksesoris', 'Bolttech'].map((cat) => `
@@ -273,13 +412,12 @@ export function renderTeamSummaryView({ estimate, uiState }) {
   const selectedStaff = uiState.selectedStaffSpotlight || null;
   const isFullscreen = Boolean(uiState.staffFullscreen && selectedStaff);
 
-  // If a specific staff is selected via toggle (normal or fullscreen)
   if (selectedStaff) {
     const member = teamSummary.find((m) => m.staffName === selectedStaff) || teamSummary[0];
     if (member) {
       const content = `
         ${renderStaffToggleBar({ teamSummary, selectedStaff: member.staffName, isFullscreen })}
-        ${renderSingleStaffSpotlight({ estimate, member, uiState, isFullscreen })}
+        ${renderSingleStaffSpotlight({ estimate, member, uiState })}
       `;
 
       if (isFullscreen) {
@@ -296,7 +434,7 @@ export function renderTeamSummaryView({ estimate, uiState }) {
     }
   }
 
-  // Overview Mode: "Semua Staff" — Cards Grid with real photos + Interactive Stacked Comparison Chart + Sortable Table (NO store incentive total!)
+  // Overview Mode ("Semua Staff")
   const sortBy = uiState.teamSortBy || 'estimatedIncentive';
   const sortDir = uiState.teamSortDir || 'desc';
   const sorted = [...teamSummary].sort((a, b) => {
@@ -309,11 +447,17 @@ export function renderTeamSummaryView({ estimate, uiState }) {
   const staffCardsHtml = sorted.map((m) => `
     <div class="staff-overview-card">
       <div class="staff-overview-top">
-        <div style="display:flex;align-items:center;gap:13px;min-width:0;">
+        <div style="display:flex;align-items:center;gap:14px;min-width:0;">
           ${renderAvatarHtml(m, 'md')}
           <div style="min-width:0;">
             <div class="staff-overview-name">${escapeHtml(m.staffName)}</div>
             <div class="cell-sub">${escapeHtml(m.position)}${m.nik ? ` · ${escapeHtml(m.nik)}` : ''}</div>
+            <div style="margin-top:4px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <span class="badge ${m.arBolttechPct >= 40 ? 'badge-success' : 'badge-neutral'} tabular" style="font-size:11px;">
+                AR Bolttech ${formatPercent(m.arBolttechPct, 1)}
+              </span>
+              <button class="link-subtle" data-action="change-staff-photo" data-staff="${escapeHtml(m.staffName)}">Ubah foto</button>
+            </div>
           </div>
         </div>
         <button class="btn btn-secondary btn-sm"
@@ -345,7 +489,7 @@ export function renderTeamSummaryView({ estimate, uiState }) {
       </div>
 
       <div class="staff-overview-footer">
-        <span class="cell-sub tabular">Sales ${formatCompactIDR(m.totalSales)} · ${formatPercent(m.contributionPct, 1)} toko</span>
+        <span class="cell-sub tabular">Sales ${formatCompactIDR(m.totalSales)} · ${m.bolttechUnits}/${m.coreDeviceUnits} AR</span>
         <button class="btn btn-ghost btn-sm" data-action="select-staff-spotlight" data-staff="${escapeHtml(m.staffName)}">
           Detail &amp; Grafik →
         </button>
@@ -356,7 +500,7 @@ export function renderTeamSummaryView({ estimate, uiState }) {
   const tableRowsHtml = sorted.map((m) => `
     <tr class="clickable" data-action="select-staff-spotlight" data-staff="${escapeHtml(m.staffName)}">
       <td>
-        <div style="display:flex;align-items:center;gap:11px;">
+        <div style="display:flex;align-items:center;gap:12px;">
           ${renderAvatarHtml(m, 'sm')}
           <div>
             <div class="cell-primary">${escapeHtml(m.staffName)}</div>
@@ -365,10 +509,13 @@ export function renderTeamSummaryView({ estimate, uiState }) {
         </div>
       </td>
       <td class="num tabular">${formatIDR(m.totalSales)}</td>
+      <td class="num tabular">
+        <div class="cell-primary" style="color:${m.arBolttechPct >= 40 ? 'var(--success)' : 'var(--text-primary)'}">${formatPercent(m.arBolttechPct, 1)}</div>
+        <div class="cell-sub">${m.bolttechUnits}/${m.coreDeviceUnits} unit</div>
+      </td>
       <td class="num tabular">${formatIDR(m.coreIncentive)}</td>
       <td class="num tabular">${formatIDR(m.aksesorisIncentive)}</td>
       <td class="num tabular">${formatIDR(m.bolttechIncentive)}</td>
-      <td class="num tabular">${formatPercent(m.contributionPct, 1)}</td>
       <td class="num tabular">
         <div class="cell-primary" style="color:var(--accent);font-weight:600;font-size:14.5px;">${formatIDR(m.estimatedIncentive)}</div>
       </td>
@@ -382,7 +529,7 @@ export function renderTeamSummaryView({ estimate, uiState }) {
           <div class="page-eyebrow">Insentif per Staff · ${escapeHtml(formatMonthID(estimate.monthKey))}</div>
           <h1 class="page-title">Estimasi Insentif Staff</h1>
           <p class="page-subtitle">
-            Pilih nama staff di bawah untuk melihat profil, foto, grafik interaktif, atau tampilkan dalam mode <strong>1 Layar Full</strong>.
+            Pilih staff untuk melihat foto profil besar, Daily Trend Insentif, Daily Sales Actual, bagan summary, AR Bolttech, serta insight motivasi personal.
           </p>
         </div>
         <div class="page-actions">
@@ -392,44 +539,31 @@ export function renderTeamSummaryView({ estimate, uiState }) {
 
       ${renderStaffToggleBar({ teamSummary, selectedStaff: null, isFullscreen: false })}
 
-      <div class="estimate-banner">
-        <div class="estimate-banner-left">
-          <span class="estimate-pill">Per Staff</span>
-          <span>
-            Perhitungan insentif ditampilkan per masing-masing staff berdasarkan 5 kategori aktif.
-            Rate Bolttech saat ini: <strong>${formatRatePercent(summary.activeBolttechRate)}</strong> (pencapaian Bolttech toko <strong>${formatPercent(summary.effectiveBolttechPct, 2)}</strong>).
-          </span>
-        </div>
-      </div>
-
-      <!-- Staff Profile Cards Grid (with real Drive photos) -->
       <div class="staff-cards-grid">
         ${staffCardsHtml}
       </div>
 
-      <!-- Interactive Comparison Chart (Core vs Aksesoris vs Bolttech per Staff) -->
       <div class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">Grafik Interaktif Perbandingan Komponen Insentif per Staff</h2>
-            <p class="card-subtitle">Arahkan kursor untuk melihat rincian Core, Aksesoris, dan Bolttech. Klik baris staff untuk membuka halaman detailnya.</p>
+            <h2 class="card-title">Perbandingan Komponen Insentif per Staff</h2>
+            <p class="card-subtitle">Arahkan kursor untuk melihat rincian Core, Aksesoris, Bolttech, dan AR Bolttech. Klik baris untuk membuka detail staff.</p>
           </div>
         </div>
         ${renderStaffComparisonChart(sorted)}
       </div>
 
-      <!-- Sortable Summary Table -->
       <div class="card" style="padding:0;overflow:hidden;">
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
                 <th class="sortable" data-action="sort-team" data-col="staffName">Staff${sortArrow('staffName')}</th>
-                <th class="num sortable" data-action="sort-team" data-col="totalSales">Total Sales${sortArrow('totalSales')}</th>
+                <th class="num sortable" data-action="sort-team" data-col="totalSales">Actual MtD${sortArrow('totalSales')}</th>
+                <th class="num sortable" data-action="sort-team" data-col="arBolttechPct">AR Bolttech${sortArrow('arBolttechPct')}</th>
                 <th class="num sortable" data-action="sort-team" data-col="coreIncentive">Core (Unit)${sortArrow('coreIncentive')}</th>
                 <th class="num sortable" data-action="sort-team" data-col="aksesorisIncentive">Aksesoris (1%)${sortArrow('aksesorisIncentive')}</th>
                 <th class="num sortable" data-action="sort-team" data-col="bolttechIncentive">Bolttech (${formatRatePercent(summary.activeBolttechRate)})${sortArrow('bolttechIncentive')}</th>
-                <th class="num sortable" data-action="sort-team" data-col="contributionPct">Kontribusi${sortArrow('contributionPct')}</th>
                 <th class="num sortable" data-action="sort-team" data-col="estimatedIncentive">Est. Insentif Staff${sortArrow('estimatedIncentive')}</th>
               </tr>
             </thead>

@@ -160,7 +160,8 @@ test('Real Dashboard 2 sheets.json resolves 5 staff photos, Bolttech target, and
   const est = calculateMonthEstimate({
     monthKey: '2026-12',
     transactions: bundle.transactions,
-    config
+    config,
+    customPhotosMap: { 'ayu andira': 'data:image/jpeg;base64,CUSTOM_TEST' }
   });
 
   assert.equal(est.validation.valid, true);
@@ -168,7 +169,19 @@ test('Real Dashboard 2 sheets.json resolves 5 staff photos, Bolttech target, and
   assert.equal(est.summary.coreUnits.iPhone, 226);
   assert.equal(est.summary.coreUnits.iPad, 24);
   assert.equal(est.summary.coreUnits.MacBook, 16);
-  // Dec 2026 Bolttech Gross ~190.12M / 244.15M = ~77.87% -> 1% tier
+  assert.equal(est.summary.totalCoreDeviceUnits, 266);
+  // AR Bolttech = 92 Bolttech / 266 Core Devices * 100% = ~34.586%
+  assert.ok(Math.abs(est.summary.arBolttechPct - (92 / 266) * 100) < 1e-6);
+  assert.ok(est.summary.bolttechEstimateClosing > est.summary.bolttechStoreSales);
   assert.equal(est.summary.activeBolttechRate, 1);
+  assert.equal(est.storeInsights.length, 3);
+
+  const ayu = est.teamSummary.find((m) => m.staffName === 'Ayu Andira');
+  assert.equal(ayu.photoUrl, 'data:image/jpeg;base64,CUSTOM_TEST');
+  assert.equal(ayu.hasCustomPhoto, true);
+  assert.ok(ayu.arBolttechPct > 0);
+  assert.ok(ayu.dailySummary.activeDays > 0);
+  assert.ok(ayu.dailySummary.avgSalesPerActiveDay > 0);
+  assert.equal(ayu.insights.length, 3);
   assert.ok(est.teamSummary.every((m) => m.dailySeries.length === 31 && m.byProduct.length === 5));
 });

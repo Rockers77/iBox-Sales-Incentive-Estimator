@@ -295,6 +295,7 @@ export function renderSettingsView({ estimate, config, uiState, sheetMeta, avail
           <span class="badge ${m.active === false ? 'badge-neutral' : 'badge-success'}">${m.active === false ? 'Nonaktif' : 'Aktif'}</span>
         </td>
         <td style="text-align:right;white-space:nowrap;">
+          <button class="btn btn-ghost btn-sm" data-action="change-staff-photo" data-staff="${escapeHtml(m.name)}">Ubah Foto</button>
           <button class="btn btn-ghost btn-sm" data-action="toggle-staff" data-id="${escapeHtml(m.id)}">${m.active === false ? 'Aktifkan' : 'Nonaktifkan'}</button>
           <button class="btn btn-danger-ghost btn-sm" data-action="delete-staff" data-id="${escapeHtml(m.id)}">Hapus</button>
         </td>

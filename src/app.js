@@ -58,11 +58,13 @@ const appState = {
     teamSortDir: 'desc',
     selectedStaffSpotlight: null,
     staffFullscreen: false,
-    staffChartMode: 'incentive',
+    staffIncChartMode: 'daily',
+    staffSalesChartMode: 'daily',
     staffTxCategory: 'all',
     selectedProductId: null,
     settingsTab: 'target'
-  }
+  },
+  pendingPhotoStaff: null
 };
 
 const rootEl = document.getElementById('app-root');
@@ -76,6 +78,7 @@ const tooltipEl = document.getElementById('chart-tooltip');
 const toastStackEl = document.getElementById('toast-stack');
 const importTxInput = document.getElementById('import-tx-file');
 const importBackupInput = document.getElementById('import-backup-file');
+const staffPhotoInput = document.getElementById('staff-photo-file');
 
 /* ----------------------- Notifications & Modals ----------------------- */
 
@@ -170,7 +173,8 @@ function render() {
     monthKey: appState.selectedMonth,
     transactions: combinedTx,
     config,
-    simulatedBolttechPct: appState.simulatedBolttechPct
+    simulatedBolttechPct: appState.simulatedBolttechPct,
+    customPhotosMap: store.getCustomPhotosMap()
   });
   appState.lastEstimate = estimate;
 
@@ -897,10 +901,26 @@ document.addEventListener('click', (e) => {
       appState.uiState.staffFullscreen = !appState.uiState.staffFullscreen;
       render();
       break;
-    case 'set-staff-chart-mode':
-      appState.uiState.staffChartMode = actionEl.dataset.mode;
+    case 'set-staff-inc-mode':
+      appState.uiState.staffIncChartMode = actionEl.dataset.mode;
       render();
       break;
+    case 'set-staff-sales-mode':
+      appState.uiState.staffSalesChartMode = actionEl.dataset.mode;
+      render();
+      break;
+    case 'change-staff-photo':
+      appState.pendingPhotoStaff = actionEl.dataset.staff;
+      staffPhotoInput.value = '';
+      staffPhotoInput.click();
+      break;
+    case 'reset-staff-photo': {
+      const sName = actionEl.dataset.staff;
+      store.clearCustomPhoto(sName);
+      showToast(`Foto ${sName} dikembalikan ke foto default.`);
+      render();
+      break;
+    }
     case 'set-staff-tx-cat':
       appState.uiState.staffTxCategory = actionEl.dataset.cat;
       render();
@@ -1332,6 +1352,47 @@ document.addEventListener('keydown', (e) => {
       appState.uiState.staffFullscreen = false;
       render();
     }
+  }
+});
+
+function resizeImageFileToDataUrl(file, maxDim = 480) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('File bukan gambar yang valid.'));
+      img.onload = () => {
+        const ratio = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * ratio));
+        const h = Math.max(1, Math.round(img.height * ratio));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+staffPhotoInput.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  const staffName = appState.pendingPhotoStaff;
+  if (!file || !staffName) return;
+  try {
+    const dataUrl = await resizeImageFileToDataUrl(file, 480);
+    const saved = store.setCustomPhoto(staffName, dataUrl);
+    if (!saved) throw new Error('Penyimpanan browser penuh.');
+    showToast(`Foto profil ${staffName} berhasil diperbarui.`);
+    render();
+  } catch (err) {
+    showToast(`Gagal mengubah foto: ${err.message}`, { error: true });
+  } finally {
+    appState.pendingPhotoStaff = null;
   }
 });
 

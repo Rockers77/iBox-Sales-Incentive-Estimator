@@ -1,5 +1,6 @@
 /**
- * LocalStorage persistence layer (v2) with strict per-month config & transaction history.
+ * LocalStorage persistence layer (v2) with strict per-month config,
+ * transaction history, and persistent in-browser custom staff portrait photos.
  */
 
 import { createDefaultMonthConfig } from './default-config.js';
@@ -12,6 +13,7 @@ function createEmptyStore() {
     monthConfigs: {},
     manualTransactions: {},
     syncedOverrides: {},
+    staffPhotos: {}, // { [lowercaseStaffName]: "data:image/jpeg;base64,..." }
     cachedSheetsMeta: null
   };
 }
@@ -25,6 +27,7 @@ function readRoot() {
       monthConfigs: parsed.monthConfigs || {},
       manualTransactions: parsed.manualTransactions || {},
       syncedOverrides: parsed.syncedOverrides || {},
+      staffPhotos: parsed.staffPhotos || {},
       cachedSheetsMeta: parsed.cachedSheetsMeta || null
     };
   } catch {
@@ -51,6 +54,32 @@ export class IncentiveStore {
     return writeRoot(this.state);
   }
 
+  getCustomPhoto(staffName) {
+    const key = String(staffName || '').trim().toLowerCase();
+    return this.state.staffPhotos?.[key] || '';
+  }
+
+  setCustomPhoto(staffName, dataUrl) {
+    const key = String(staffName || '').trim().toLowerCase();
+    if (!key) return false;
+    if (!this.state.staffPhotos) this.state.staffPhotos = {};
+    this.state.staffPhotos[key] = dataUrl;
+    return this.save();
+  }
+
+  clearCustomPhoto(staffName) {
+    const key = String(staffName || '').trim().toLowerCase();
+    if (this.state.staffPhotos && key in this.state.staffPhotos) {
+      delete this.state.staffPhotos[key];
+      return this.save();
+    }
+    return true;
+  }
+
+  getCustomPhotosMap() {
+    return this.state.staffPhotos || {};
+  }
+
   getOrCreateMonthConfig(monthKey, { defaultStoreTarget, defaultBolttechTarget, defaultTeamMembers }) {
     if (this.state.monthConfigs[monthKey]) {
       const existing = this.state.monthConfigs[monthKey];
@@ -59,7 +88,6 @@ export class IncentiveStore {
         existing.bolttechTarget = defaultBolttechTarget;
         dirty = true;
       }
-      // Refresh local photo paths & merge newly added active staff from Dashboard 2
       const existingByName = new Map((existing.teamMembers || []).map((m) => [m.name.toLowerCase(), m]));
       for (const s of defaultTeamMembers || []) {
         const key = s.name.toLowerCase();
@@ -264,6 +292,7 @@ export class IncentiveStore {
       monthConfigs: parsed.monthConfigs || {},
       manualTransactions: parsed.manualTransactions || {},
       syncedOverrides: parsed.syncedOverrides || {},
+      staffPhotos: parsed.staffPhotos || {},
       cachedSheetsMeta: parsed.cachedSheetsMeta || null
     };
     this.save();
