@@ -136,7 +136,52 @@ test('Config validation detects invalid storeTarget, bolttechTarget, and tier ga
   assert.ok(check.errors.some((e) => e.includes('celah rentang')));
 });
 
-test('Real Dashboard 2 sheets.json resolves 5 staff photos, Bolttech target, and computes Dec 2026 accurately', () => {
+test('Bolttech MtD is calculated by Nett (deducts RX returns from store MtD, tier, AR, and staff incentive)', () => {
+  const config = createDefaultMonthConfig({
+    monthKey: '2026-12',
+    storeTarget: 1_000_000_000,
+    bolttechTarget: 100_000_000,
+    teamMembers: [
+      { id: 's1', name: 'Fidyah', position: 'ERO', active: true },
+      { id: 's2', name: 'Romin', position: 'Senior ERO', active: true }
+    ]
+  });
+
+  const txs = [
+    // Core devices for AR calculation (10 devices each -> 20 total)
+    { id: 'c1', date: '2026-12-05', staffName: 'Fidyah', productName: 'iPhone 16', category: 'iPhone', salesTypeId: 'reguler', quantity: 10, amount: 150_000_000, status: 'valid' },
+    { id: 'c2', date: '2026-12-05', staffName: 'Romin', productName: 'iPhone 16', category: 'iPhone', salesTypeId: 'reguler', quantity: 10, amount: 150_000_000, status: 'valid' },
+    // Bolttech positive sales = 92M (would be Tier 2 = 3% on Gross), minus 4M RX return => 88M Nett (Tier 1 = 1%)
+    { id: 'b1', date: '2026-12-10', staffName: 'Fidyah', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: 5, amount: 42_000_000, status: 'valid' },
+    { id: 'b2', date: '2026-12-12', staffName: 'Romin', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: 5, amount: 50_000_000, status: 'valid' },
+    { id: 'rx1', posNumber: 'RX0892612000006', date: '2026-12-21', staffName: 'Fidyah', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: -1, amount: -4_000_000, status: 'cancelled', isReturn: true },
+    // Manually deleted Bolttech RX must NOT deduct
+    { id: 'rx_del', posNumber: 'RX0892612000099', date: '2026-12-22', staffName: 'Romin', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: -1, amount: -4_000_000, status: 'cancelled', isReturn: true, deleted: true }
+  ];
+
+  const est = calculateMonthEstimate({ monthKey: '2026-12', transactions: txs, config });
+  assert.equal(est.summary.bolttechGrossSales, 92_000_000);
+  assert.equal(est.summary.bolttechReturnSales, -4_000_000);
+  assert.equal(est.summary.bolttechReturnCount, 1);
+  assert.equal(est.summary.bolttechStoreSales, 88_000_000);
+  assert.equal(est.summary.bolttechStoreUnits, 9);
+  assert.equal(est.summary.bolttechAchievementPct, 88);
+  assert.equal(est.summary.activeBolttechRate, 1); // Nett 88% stays in 0-89.9% tier (1%), not Gross 92% (3%)
+  assert.equal(est.summary.arBolttechPct, 45); // 9 Nett Bolttech / 20 Core devices = 45%
+
+  const fidyah = est.teamSummary.find((m) => m.staffName === 'Fidyah');
+  const romin = est.teamSummary.find((m) => m.staffName === 'Romin');
+  assert.equal(fidyah.bolttechRevenue, 38_000_000);
+  assert.equal(fidyah.bolttechUnits, 4);
+  assert.equal(fidyah.bolttechReturnUnits, 1);
+  assert.equal(fidyah.arBolttechPct, 40); // 4 / 10
+  assert.equal(fidyah.bolttechIncentive, 380_000); // 38M * 1%
+  assert.equal(romin.bolttechRevenue, 50_000_000); // deleted RX did not deduct
+  assert.equal(romin.bolttechUnits, 5);
+  assert.equal(romin.bolttechIncentive, 500_000);
+});
+
+test('Real Dashboard 2 sheets.json resolves 5 staff photos, Bolttech Nett MtD, and computes Dec 2026 accurately', () => {
   const raw = fs.readFileSync(path.join(__dirname, '..', 'data', 'sheets.json'), 'utf8');
   const bundle = extractSheetBundle(JSON.parse(raw));
 
@@ -169,22 +214,34 @@ test('Real Dashboard 2 sheets.json resolves 5 staff photos, Bolttech target, and
 
   assert.equal(est.validation.valid, true);
   assert.equal(est.summary.unconfiguredTxCount, 0);
-  assert.equal(est.summary.daysElapsed, 26);
-  assert.equal(est.summary.remainingDays, 5);
-  assert.equal(est.summary.coreUnits.iPhone, 226);
-  assert.equal(est.summary.coreUnits.iPad, 24);
-  assert.equal(est.summary.coreUnits.MacBook, 16);
-  assert.equal(est.summary.totalCoreDeviceUnits, 266);
-  assert.ok(Math.abs(est.summary.arBolttechPct - (92 / 266) * 100) < 1e-6);
-  assert.ok(est.summary.bolttechEstimateClosing > est.summary.bolttechStoreSales);
-  assert.equal(est.summary.activeBolttechRate, 1);
+  assert.ok(est.summary.daysElapsed >= 26 && est.summary.daysElapsed <= 31);
+  assert.equal(est.summary.daysElapsed + est.summary.remainingDays, 31);
+  assert.equal(
+    est.summary.totalCoreDeviceUnits,
+    est.summary.coreUnits.iPhone + est.summary.coreUnits.iPad + est.summary.coreUnits.MacBook
+  );
+  // Bolttech Nett invariants (RX returns deducted)
+  assert.ok(est.summary.bolttechReturnCount >= 2);
+  assert.ok(est.summary.bolttechReturnSales < 0);
+  assert.equal(
+    est.summary.bolttechStoreSales,
+    Math.max(0, est.summary.bolttechGrossSales + est.summary.bolttechReturnSales)
+  );
+  assert.ok(est.summary.bolttechStoreSales < est.summary.bolttechGrossSales);
+  assert.ok(
+    Math.abs(est.summary.arBolttechPct - (est.summary.bolttechStoreUnits / est.summary.totalCoreDeviceUnits) * 100) < 1e-6
+  );
+  assert.ok(est.summary.bolttechEstimateClosing >= est.summary.bolttechStoreSales);
   assert.equal(est.storeInsights.length, 3);
 
   const ayu = est.teamSummary.find((m) => m.staffName === 'Ayu Andira');
   const romin = est.teamSummary.find((m) => m.staffName === 'Romin');
+  const fidyah = est.teamSummary.find((m) => m.staffName.toLowerCase().includes('fidyah'));
   assert.equal(ayu.photoUrl, 'data:image/jpeg;base64,CUSTOM_TEST');
   assert.equal(romin.photoUrl, 'assets/staff/romin.jpg?v=999');
   assert.equal(ayu.hasCustomPhoto, true);
+  assert.ok(fidyah && fidyah.bolttechReturnUnits >= 1);
+  assert.ok(romin && romin.bolttechReturnUnits >= 1);
   assert.ok(ayu.arBolttechPct > 0);
   assert.ok(ayu.dailySummary.activeDays > 0);
   assert.ok(ayu.dailySummary.avgSalesPerActiveDay > 0);

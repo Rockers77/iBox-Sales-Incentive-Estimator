@@ -139,13 +139,13 @@ export function renderDashboardView({ estimate, config, sheetMeta }) {
             Nilai insentif ditampilkan per masing-masing staff berdasarkan 5 kategori aktif (Core per unit, Aksesoris 1%, Bolttech mengikuti tier toko) dan <strong>bukan nilai final pembayaran</strong>.
           </span>
         </div>
-        <span class="badge badge-neutral">Basis: ${escapeHtml(config.salesValueBasis || 'Gross')}</span>
+        <span class="badge badge-neutral">Bolttech: Nett (setelah RX) · Store: ${escapeHtml(config.salesValueBasis || 'Gross')}</span>
       </div>
 
       ${validationBanner}
       ${simBanner}
 
-      <!-- 4 Core Dashboard Metrics: Target, Actual MtD, Estimate, AR Bolttech -->
+      <!-- 4 Core Dashboard Metrics: Target, Actual MtD (Nett), Estimate, AR Bolttech -->
       <div class="grid-kpi">
         <div class="kpi-card">
           <div class="kpi-label-row">
@@ -158,11 +158,13 @@ export function renderDashboardView({ estimate, config, sheetMeta }) {
 
         <div class="kpi-card">
           <div class="kpi-label-row">
-            <span class="kpi-label">Actual MtD</span>
+            <span class="kpi-label">Actual MtD (Nett)</span>
             <span class="badge ${isBolttechMet ? 'badge-success' : 'badge-accent'} tabular">${formatPercent(summary.effectiveBolttechPct, 1)}</span>
           </div>
           <div class="kpi-value tabular">${formatIDR(summary.bolttechStoreSales)}</div>
-          <div class="kpi-meta tabular">Store MtD: <strong>${formatCompactIDR(summary.totalSales)}</strong> (${formatPercent(summary.achievementPct, 1)})</div>
+          <div class="kpi-meta tabular">
+            Store MtD: <strong>${formatCompactIDR(summary.totalSales)}</strong> (${formatPercent(summary.achievementPct, 1)})${summary.bolttechReturnCount > 0 ? ` · Nett (−${formatNumber(summary.bolttechReturnCount)} retur RX)` : ''}
+          </div>
         </div>
 
         <div class="kpi-card">
@@ -180,7 +182,7 @@ export function renderDashboardView({ estimate, config, sheetMeta }) {
             <span class="badge ${summary.arBolttechPct >= 40 ? 'badge-success' : 'badge-accent'}">Attach Rate</span>
           </div>
           <div class="kpi-value tabular" style="color:${summary.arBolttechPct >= 40 ? 'var(--success)' : 'var(--text-primary)'}">${formatPercent(summary.arBolttechPct, 1)}</div>
-          <div class="kpi-meta tabular">${formatNumber(summary.bolttechStoreUnits)} Bolttech ÷ ${formatNumber(summary.totalCoreDeviceUnits)} Device (iPhone ${summary.coreUnits.iPhone} · iPad ${summary.coreUnits.iPad} · Mac ${summary.coreUnits.MacBook})</div>
+          <div class="kpi-meta tabular">${formatNumber(summary.bolttechStoreUnits)} Bolttech Nett ÷ ${formatNumber(summary.totalCoreDeviceUnits)} Device (iPhone ${summary.coreUnits.iPhone} · iPad ${summary.coreUnits.iPad} · Mac ${summary.coreUnits.MacBook})</div>
         </div>
       </div>
 
@@ -188,7 +190,7 @@ export function renderDashboardView({ estimate, config, sheetMeta }) {
       <div class="target-hero" style="padding:20px 24px;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-            <span style="font-size:13.5px;font-weight:600;color:var(--text-primary);">Tier Pencapaian Bolttech Toko</span>
+            <span style="font-size:13.5px;font-weight:600;color:var(--text-primary);">Tier Pencapaian Bolttech Toko (Nett)</span>
             <span class="badge ${isBolttechMet ? 'badge-success' : 'badge-accent'}">
               Rate Aktif: ${formatRatePercent(summary.activeBolttechRate)} (${escapeHtml(summary.activeTier?.label || '-')})
             </span>

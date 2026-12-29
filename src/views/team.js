@@ -119,7 +119,9 @@ function renderSingleStaffSpotlight({ estimate, member, uiState }) {
         <div class="five-cat-meta tabular">
           ${isUnit
             ? `${formatNumber(p.units)} unit terjual`
-            : `Revenue ${formatCompactIDR(p.sales)} (${formatNumber(p.units)} unit)`}
+            : isBolttech
+              ? `Nett ${formatCompactIDR(p.sales)} (${formatNumber(p.units)} unit${member.bolttechReturnUnits > 0 ? ` · −${formatNumber(member.bolttechReturnUnits)} retur` : ''})`
+              : `Revenue ${formatCompactIDR(p.sales)} (${formatNumber(p.units)} unit)`}
         </div>
       </div>
     `;
@@ -136,25 +138,30 @@ function renderSingleStaffSpotlight({ estimate, member, uiState }) {
             <td class="num tabular">${formatNumber(d.coreUnits)}</td>
             <td class="num tabular">${formatNumber(d.bolttechUnits)}</td>
             <td class="num tabular">${escapeHtml(dayAr)}</td>
-            <td class="num tabular" style="color:var(--accent);font-weight:600;">${formatIDR(d.incentive)}</td>
+            <td class="num tabular" style="color:${d.incentive < 0 ? 'var(--warning)' : 'var(--accent)'};font-weight:600;">${formatIDR(d.incentive)}</td>
           </tr>
         `;
       }).join('')
     : '<tr><td colspan="7" class="empty-state"><p>Belum ada aktivitas penjualan harian pada periode ini.</p></td></tr>';
 
   const txRowsHtml = filteredTx.length
-    ? filteredTx.map((tx) => `
+    ? filteredTx.map((tx) => {
+        const isRet = Boolean(tx.isBolttechReturn);
+        return `
         <tr>
           <td class="tabular" style="white-space:nowrap">
             <div class="cell-primary">${escapeHtml(formatDateID(tx.date))}</div>
             <div class="cell-sub">${escapeHtml(tx.posNumber || 'Manual')}</div>
           </td>
           <td>
-            <div class="cell-primary">${escapeHtml(tx.productName)}</div>
+            <div class="cell-primary">
+              ${escapeHtml(tx.productName)}
+              ${isRet ? ' <span class="badge badge-warning" style="margin-left:6px;font-size:10.5px;">Retur Nett (RX)</span>' : ''}
+            </div>
             <div class="cell-sub">${escapeHtml(tx.trace.productCategory)} · ${escapeHtml(tx.trace.salesTypeName)}</div>
           </td>
-          <td class="num tabular">${formatNumber(tx.quantity)}</td>
-          <td class="num tabular">${formatIDR(tx.resolvedAmount)}</td>
+          <td class="num tabular" style="${isRet ? 'color:var(--warning);font-weight:600;' : ''}">${formatNumber(tx.quantity)}</td>
+          <td class="num tabular" style="${isRet ? 'color:var(--warning);font-weight:600;' : ''}">${formatIDR(tx.resolvedAmount)}</td>
           <td class="tabular">
             <div class="cell-primary">${escapeHtml(tx.trace.rateDisplay)}</div>
             <div class="cell-sub">${escapeHtml(tx.trace.activeTierLabel)}</div>
@@ -162,11 +169,12 @@ function renderSingleStaffSpotlight({ estimate, member, uiState }) {
           <td style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-secondary)">
             ${escapeHtml(tx.trace.formulaText)}
           </td>
-          <td class="num tabular" style="font-weight:600;color:var(--accent)">
+          <td class="num tabular" style="font-weight:600;color:${isRet ? 'var(--warning)' : 'var(--accent)'}">
             ${formatIDR(tx.estimatedIncentive)}
           </td>
         </tr>
-      `).join('')
+      `;
+      }).join('')
     : `<tr><td colspan="7" class="empty-state"><p>Tidak ada transaksi pada kategori ini untuk ${escapeHtml(member.staffName)}.</p></td></tr>`;
 
   const simStrip = isSimulated
@@ -361,7 +369,7 @@ function renderSingleStaffSpotlight({ estimate, member, uiState }) {
             <div>
               <h2 class="card-title">Simulasi Tier Bolttech Pribadi</h2>
               <p class="card-subtitle">
-                Revenue Bolttech ${escapeHtml(member.staffName.split(' ')[0])}: <strong class="tabular">${formatIDR(member.bolttechRevenue)}</strong>. Klik tier untuk simulasi.
+                Revenue Bolttech Nett ${escapeHtml(member.staffName.split(' ')[0])}: <strong class="tabular">${formatIDR(member.bolttechRevenue)}</strong>. Klik tier untuk simulasi.
               </p>
             </div>
             ${isSimulated ? '<button class="btn btn-ghost btn-sm" data-action="reset-simulation">Reset</button>' : ''}

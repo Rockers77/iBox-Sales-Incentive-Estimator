@@ -92,14 +92,14 @@ export function renderStaffDailyIncentiveChart(staffDaily = [], { mode = 'daily'
     seriesSvg = staffDaily.map((d, i) => {
       const x = xFor(i) - barW / 2;
       const base = pad.top + plotH;
-      const hCore = (d.coreIncentive / maxY) * plotH;
-      const hAcc = (d.aksesorisIncentive / maxY) * plotH;
-      const hBolt = (d.bolttechIncentive / maxY) * plotH;
+      const hCore = (Math.max(0, d.coreIncentive) / maxY) * plotH;
+      const hAcc = (Math.max(0, d.aksesorisIncentive) / maxY) * plotH;
+      const hBolt = (Math.max(0, d.bolttechIncentive) / maxY) * plotH;
       const yCore = base - hCore;
       const yAcc = yCore - hAcc;
       const yBolt = yAcc - hBolt;
       if (d.incentive <= 0) {
-        return `<rect x="${x.toFixed(1)}" y="${(base - 2).toFixed(1)}" width="${barW.toFixed(1)}" height="2" rx="1" fill="rgba(0,0,0,0.06)" />`;
+        return `<rect x="${x.toFixed(1)}" y="${(base - 2).toFixed(1)}" width="${barW.toFixed(1)}" height="2" rx="1" fill="${d.incentive < 0 ? 'rgba(180,83,9,0.45)' : 'rgba(0,0,0,0.06)'}" />`;
       }
       return `
         ${hCore > 0 ? `<rect x="${x.toFixed(1)}" y="${yCore.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1.5, hCore).toFixed(1)}" rx="2" fill="#0071e3" />` : ''}

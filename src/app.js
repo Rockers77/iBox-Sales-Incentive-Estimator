@@ -4,7 +4,7 @@
  * & Bolttech store-tier calculation, fullscreen staff toggle, modals, and tooltips.
  */
 
-import { calculateMonthEstimate, matchProductRule, sortTiers } from './engine.js?v=20261227f';
+import { calculateMonthEstimate, matchProductRule, sortTiers } from './engine.js?v=20261229a';
 import {
   escapeHtml,
   formatDateID,
@@ -16,7 +16,7 @@ import {
   formatRatePercent,
   getCurrentMonthKey,
   getTodayISO
-} from './formatters.js?v=20261227f';
+} from './formatters.js?v=20261229a';
 import {
   DASHBOARD_2_SPREADSHEET_ID,
   extractSheetBundle,
@@ -24,13 +24,13 @@ import {
   parseCSV,
   parseIndonesianNumber,
   parseSheetDate
-} from './sheets-adapter.js?v=20261227f';
-import { IncentiveStore } from './storage.js?v=20261227f';
-import { renderDashboardView } from './views/dashboard.js?v=20261227f';
-import { renderProductsView } from './views/products.js?v=20261227f';
-import { filterTransactions, renderSalesView } from './views/sales.js?v=20261227f';
-import { renderSettingsView } from './views/settings.js?v=20261227f';
-import { renderTeamSummaryView } from './views/team.js?v=20261227f';
+} from './sheets-adapter.js?v=20261229a';
+import { IncentiveStore } from './storage.js?v=20261229a';
+import { renderDashboardView } from './views/dashboard.js?v=20261229a';
+import { renderProductsView } from './views/products.js?v=20261229a';
+import { filterTransactions, renderSalesView } from './views/sales.js?v=20261229a';
+import { renderSettingsView } from './views/settings.js?v=20261229a';
+import { renderTeamSummaryView } from './views/team.js?v=20261229a';
 
 const store = new IncentiveStore();
 

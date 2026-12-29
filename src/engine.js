@@ -268,7 +268,7 @@ function buildStaffInsights(member, summary, remainingDays) {
     insights.push({
       tag: 'Rekap Penutupan Bulan',
       tone: 'neutral',
-      title: `Total ${formatNumber(member.dailySummary.activeDays)} hari aktif dengan peak ${formatCompactIDR(member.dailySummary.peakSalesDay?.sales || 0)}`,
+      title: `Total ${formatNumber(member.dailySummary.activeDays)} hari aktif dengan peak ${formatCompactIDR(member.dailySummary.peakSalesDay?.actualSales || 0)}`,
       body: `Terima kasih atas konsistensi ${firstName} sepanjang bulan ini. Jadikan performa terbaik di tanggal ${member.dailySummary.peakSalesDay ? formatDateID(member.dailySummary.peakSalesDay.date) : '-'} sebagai standar baru di bulan berikutnya.`
     });
   }
@@ -370,25 +370,40 @@ export function calculateMonthEstimate({
     monthTransactions.push(tx);
   }
 
-  // 2. Separate valid vs excluded
+  // 2. Separate valid sales, Bolttech Nett return deductions (RX), and excluded rows
   const validRows = [];
+  const bolttechReturnRows = [];
   const excludedRows = [];
 
   for (const tx of monthTransactions) {
     const resolvedAmount = getTransactionSalesAmount(tx, salesValueBasis);
     const qty = Number(tx.quantity) || 0;
-    const isExcluded =
-      tx.deleted === true ||
-      tx.status === 'cancelled' ||
-      tx.status === 'deleted' ||
-      qty <= 0 ||
+    const isManuallyDeleted = tx.deleted === true || tx.status === 'deleted';
+    const matchedRule = isManuallyDeleted ? null : matchProductRule(tx, products);
+    const isBolttech = matchedRule?.id === 'prod_bolttech' || String(tx.category || '').toLowerCase() === 'bolttech';
+    const isNegativeOrReturn =
+      tx.isReturn === true ||
+      String(tx.posNumber || '').toUpperCase().startsWith('RX') ||
+      qty < 0 ||
       resolvedAmount < 0;
 
-    if (isExcluded) {
+    if (isManuallyDeleted) {
+      excludedRows.push({ ...tx, resolvedAmount, eligible: false, estimatedIncentive: 0, trace: null });
+    } else if (isBolttech && isNegativeOrReturn && qty !== 0) {
+      // Bolttech MtD is calculated BY NETT: RX returns deduct from Bolttech MtD, units, AR, and incentive
+      const netQty = qty > 0 ? -qty : qty;
+      const netAmt = resolvedAmount > 0 ? -resolvedAmount : resolvedAmount;
+      bolttechReturnRows.push({
+        ...tx,
+        resolvedAmount: netAmt,
+        quantity: netQty,
+        matchedRule,
+        isBolttechReturn: true
+      });
+    } else if (tx.status === 'cancelled' || qty <= 0 || resolvedAmount < 0) {
       excludedRows.push({ ...tx, resolvedAmount, eligible: false, estimatedIncentive: 0, trace: null });
     } else {
-      const matchedRule = matchProductRule(tx, products);
-      validRows.push({ ...tx, resolvedAmount, quantity: qty, matchedRule });
+      validRows.push({ ...tx, resolvedAmount, quantity: qty, matchedRule, isBolttechReturn: false });
     }
   }
 
@@ -398,7 +413,7 @@ export function calculateMonthEstimate({
   const remainingDays = Math.max(0, daysInMonth - daysElapsed);
   const runRateFactor = daysElapsed > 0 ? daysInMonth / daysElapsed : 1;
 
-  // 4. Store Overall & Bolttech MtD + Estimate + AR Bolttech
+  // 4. Store Overall & Bolttech Nett MtD + Estimate + AR Bolttech
   const totalSales = validRows.reduce((acc, tx) => acc + tx.resolvedAmount, 0);
   const totalUnitsSold = validRows.reduce((acc, tx) => acc + tx.quantity, 0);
   const achievementPct = storeTarget > 0 ? (totalSales / storeTarget) * 100 : 0;
@@ -407,11 +422,18 @@ export function calculateMonthEstimate({
   const remainingTarget = Math.max(0, storeTarget - totalSales);
   const surplusTarget = Math.max(0, totalSales - storeTarget);
 
-  const bolttechRows = validRows.filter(
+  const bolttechPositiveRows = validRows.filter(
     (tx) => tx.matchedRule?.id === 'prod_bolttech' || String(tx.category || '').toLowerCase() === 'bolttech'
   );
-  const bolttechStoreSales = bolttechRows.reduce((acc, tx) => acc + tx.resolvedAmount, 0);
-  const bolttechStoreUnits = bolttechRows.reduce((acc, tx) => acc + tx.quantity, 0);
+  const bolttechGrossSales = bolttechPositiveRows.reduce((acc, tx) => acc + tx.resolvedAmount, 0);
+  const bolttechReturnSales = bolttechReturnRows.reduce((acc, tx) => acc + tx.resolvedAmount, 0);
+  const bolttechGrossUnits = bolttechPositiveRows.reduce((acc, tx) => acc + tx.quantity, 0);
+  const bolttechReturnUnits = bolttechReturnRows.reduce((acc, tx) => acc + tx.quantity, 0);
+
+  // Nett Bolttech MtD = Gross Bolttech Sales + Bolttech Returns (negative RX)
+  const bolttechStoreSales = Math.max(0, bolttechGrossSales + bolttechReturnSales);
+  const bolttechStoreUnits = Math.max(0, bolttechGrossUnits + bolttechReturnUnits);
+  const bolttechReturnCount = bolttechReturnRows.length;
   const bolttechAchievementPct = bolttechTarget > 0 ? (bolttechStoreSales / bolttechTarget) * 100 : 0;
   const bolttechEstimateClosing = bolttechStoreSales * runRateFactor;
   const bolttechEstimatePct = bolttechTarget > 0 ? (bolttechEstimateClosing / bolttechTarget) * 100 : 0;
@@ -431,19 +453,21 @@ export function calculateMonthEstimate({
     ? Number(bolttechRule.rates?.reguler?.[activeTier.id] ?? Object.values(bolttechRule.rates || {})[0]?.[activeTier.id] ?? 0)
     : 0;
 
-  // 5. Per-transaction calculation
+  // 5. Per-transaction calculation (valid sales + Bolttech Nett return deductions)
   let eligibleTransactionCount = 0;
   let nonEligibleTransactionCount = 0;
   let unconfiguredTxCount = 0;
   const coreUnits = { iPhone: 0, iPad: 0, MacBook: 0 };
   const posSet = new Set();
 
-  const calculatedTransactions = validRows.map((tx) => {
-    if (tx.posNumber) posSet.add(tx.posNumber);
+  const activeRowsForCalc = [...validRows, ...bolttechReturnRows];
+
+  const calculatedTransactions = activeRowsForCalc.map((tx) => {
+    if (tx.posNumber && !tx.isBolttechReturn) posSet.add(tx.posNumber);
     const rule = tx.matchedRule;
     const stObj = salesTypeMap.get(tx.salesTypeId) || { id: tx.salesTypeId || 'reguler', name: tx.salesTypeName || 'Reguler', active: true };
 
-    if (rule) {
+    if (rule && !tx.isBolttechReturn) {
       if (rule.category === 'iPhone') coreUnits.iPhone += tx.quantity;
       else if (rule.category === 'iPad') coreUnits.iPad += tx.quantity;
       else if (rule.category === 'MacBook') coreUnits.MacBook += tx.quantity;
@@ -470,7 +494,7 @@ export function calculateMonthEstimate({
       warning = 'Tier pencapaian Bolttech toko tidak ditemukan.';
       unconfiguredTxCount++;
     } else {
-      eligibleTransactionCount++;
+      if (!tx.isBolttechReturn) eligibleTransactionCount++;
       const rawRate = rule.rates?.[stObj.id]?.[activeTier.id];
       if (rawRate === undefined || rawRate === null || rawRate === '' || !Number.isFinite(Number(rawRate)) || Number(rawRate) < 0) {
         warning = `Rate belum diatur untuk ${rule.name} × ${stObj.name} × ${activeTier.label}.`;
@@ -483,7 +507,9 @@ export function calculateMonthEstimate({
           formulaText = `${formatNumber(tx.quantity)} unit × ${formatIDR(appliedRate)}/unit = ${formatIDR(estimatedIncentive)}`;
         } else {
           estimatedIncentive = tx.resolvedAmount * (appliedRate / 100);
-          formulaText = `${formatIDR(tx.resolvedAmount)} × ${formatRatePercent(appliedRate)} = ${formatIDR(estimatedIncentive)}`;
+          formulaText = tx.isBolttechReturn
+            ? `Retur Nett: ${formatIDR(tx.resolvedAmount)} × ${formatRatePercent(appliedRate)} = ${formatIDR(estimatedIncentive)}`
+            : `${formatIDR(tx.resolvedAmount)} × ${formatRatePercent(appliedRate)} = ${formatIDR(estimatedIncentive)}`;
         }
       }
     }
@@ -545,10 +571,12 @@ export function calculateMonthEstimate({
   for (const tx of calculatedTransactions) {
     const bucket = dailyMap.get(tx.date);
     if (bucket) {
-      bucket.sales += tx.resolvedAmount;
+      if (!tx.isBolttechReturn) {
+        bucket.sales += tx.resolvedAmount;
+        bucket.transactions += 1;
+        bucket.units += tx.quantity;
+      }
       if (tx.trace.productCategory === 'Bolttech') bucket.bolttechSales += tx.resolvedAmount;
-      bucket.transactions += 1;
-      bucket.units += tx.quantity;
     }
   }
   let runningSales = 0;
@@ -557,7 +585,7 @@ export function calculateMonthEstimate({
     return { ...d, cumulativeSales: runningSales };
   });
 
-  // 7. Staff-Centric Aggregation (with AR Bolttech, Daily Actual Sales, Daily Summary & Insights)
+  // 7. Staff-Centric Aggregation (with Nett Bolttech, AR Bolttech, Daily Actual Sales, Daily Summary & Insights)
   const teamMap = new Map();
   const orderedProductCategories = products.filter((p) => p.active !== false).map((p) => p.category);
 
@@ -633,6 +661,7 @@ export function calculateMonthEstimate({
       bolttechIncentive: 0,
       bolttechRevenue: 0,
       bolttechUnits: 0,
+      bolttechReturnUnits: 0,
       byProductMap: catBreakdownMap,
       bySalesTypeMap: new Map(),
       dailyMap: createEmptyStaffDaily(),
@@ -656,14 +685,15 @@ export function calculateMonthEstimate({
       }));
     }
     const m = teamMap.get(name);
-    m.totalSales += tx.resolvedAmount;
-    m.transactionCount += 1;
-    m.unitsSold += tx.quantity;
+    if (!tx.isBolttechReturn) {
+      m.totalSales += tx.resolvedAmount;
+      m.transactionCount += 1;
+      m.unitsSold += tx.quantity;
+    }
     m.transactions.push(tx);
 
-    // Track actual daily sales for ALL valid transactions of this staff
     const dBucket = m.dailyMap.get(tx.date);
-    if (dBucket) {
+    if (dBucket && !tx.isBolttechReturn) {
       dBucket.actualSales += tx.resolvedAmount;
       dBucket.transactions += 1;
       dBucket.units += tx.quantity;
@@ -671,8 +701,7 @@ export function calculateMonthEstimate({
 
     if (tx.eligible) {
       m.eligibleSales += tx.resolvedAmount;
-      m.eligibleTxCount += 1;
-      m.estimatedIncentive += tx.estimatedIncentive;
+      if (!tx.isBolttechReturn) m.eligibleTxCount += 1;
 
       const cat = tx.trace.productCategory;
       if (['iPhone', 'iPad', 'MacBook'].includes(cat)) {
@@ -689,6 +718,7 @@ export function calculateMonthEstimate({
         m.bolttechIncentive += tx.estimatedIncentive;
         m.bolttechRevenue += tx.resolvedAmount;
         m.bolttechUnits += tx.quantity;
+        if (tx.isBolttechReturn) m.bolttechReturnUnits += Math.abs(tx.quantity);
         if (dBucket) {
           dBucket.bolttechIncentive += tx.estimatedIncentive;
           dBucket.bolttechUnits += tx.quantity;
@@ -718,7 +748,7 @@ export function calculateMonthEstimate({
       const bp = m.byProductMap.get(cat);
       bp.sales += tx.resolvedAmount;
       bp.units += tx.quantity;
-      bp.transactions += 1;
+      if (!tx.isBolttechReturn) bp.transactions += 1;
       bp.estimatedIncentive += tx.estimatedIncentive;
 
       const stKey = tx.trace.salesTypeId;
@@ -735,7 +765,7 @@ export function calculateMonthEstimate({
       const bst = m.bySalesTypeMap.get(stKey);
       bst.sales += tx.resolvedAmount;
       bst.units += tx.quantity;
-      bst.transactions += 1;
+      if (!tx.isBolttechReturn) bst.transactions += 1;
       bst.estimatedIncentive += tx.estimatedIncentive;
     }
   }
@@ -752,6 +782,9 @@ export function calculateMonthEstimate({
     storeEstimatePct,
     remainingTarget,
     surplusTarget,
+    bolttechGrossSales,
+    bolttechReturnSales,
+    bolttechReturnCount,
     bolttechStoreSales,
     bolttechStoreUnits,
     bolttechTarget,
@@ -764,7 +797,7 @@ export function calculateMonthEstimate({
     bolttechSalesToNextTier,
     totalCoreDeviceUnits,
     arBolttechPct,
-    validTransactionCount: calculatedTransactions.length,
+    validTransactionCount: validRows.length,
     eligibleTransactionCount,
     nonEligibleTransactionCount,
     excludedTransactionCount: excludedRows.length,
@@ -780,18 +813,31 @@ export function calculateMonthEstimate({
   const teamSummary = Array.from(teamMap.values())
     .filter((m) => m.active || m.transactionCount > 0)
     .map((m) => {
+      // Clamp Nett Bolttech at 0 so returns never produce negative personal incentive
+      const netBolttechRevenue = Math.max(0, m.bolttechRevenue);
+      const netBolttechUnits = Math.max(0, m.bolttechUnits);
+      const netBolttechIncentive = Math.max(0, m.bolttechIncentive);
+      const totalEstIncentive = m.coreIncentive + m.aksesorisIncentive + netBolttechIncentive;
+
+      const boltProd = m.byProductMap.get('Bolttech');
+      if (boltProd) {
+        boltProd.sales = netBolttechRevenue;
+        boltProd.units = netBolttechUnits;
+        boltProd.estimatedIncentive = netBolttechIncentive;
+      }
+
       let runningInc = 0;
       let runningStaffSales = 0;
       const staffDailySeries = Array.from(m.dailyMap.values()).map((d) => {
-        runningInc += d.incentive;
+        runningInc = Math.max(0, runningInc + d.incentive);
         runningStaffSales += d.actualSales;
         return { ...d, cumulativeIncentive: runningInc, cumulativeSales: runningStaffSales };
       });
 
-      const activeDailyRows = staffDailySeries.filter((d) => d.actualSales > 0 || d.incentive > 0);
+      const activeDailyRows = staffDailySeries.filter((d) => d.actualSales > 0 || d.incentive !== 0);
       const activeDays = activeDailyRows.length;
       const avgSalesPerActiveDay = activeDays > 0 ? m.totalSales / activeDays : 0;
-      const avgIncentivePerActiveDay = activeDays > 0 ? m.estimatedIncentive / activeDays : 0;
+      const avgIncentivePerActiveDay = activeDays > 0 ? totalEstIncentive / activeDays : 0;
       const peakSalesDay = activeDailyRows.length
         ? activeDailyRows.reduce((best, cur) => (cur.actualSales > best.actualSales ? cur : best), activeDailyRows[0])
         : null;
@@ -799,12 +845,12 @@ export function calculateMonthEstimate({
         ? activeDailyRows.reduce((best, cur) => (cur.incentive > best.incentive ? cur : best), activeDailyRows[0])
         : null;
 
-      const arBolttechMemberPct = m.coreDeviceUnits > 0 ? (m.bolttechUnits / m.coreDeviceUnits) * 100 : 0;
+      const arBolttechMemberPct = m.coreDeviceUnits > 0 ? (netBolttechUnits / m.coreDeviceUnits) * 100 : 0;
       const estimatedClosingSales = m.totalSales * runRateFactor;
 
       const bolttechTierScenarios = tiers.map((t) => {
         const rate = bolttechRule ? Number(bolttechRule.rates?.reguler?.[t.id] ?? 0) : 0;
-        const projBolttech = m.bolttechRevenue * (rate / 100);
+        const projBolttech = netBolttechRevenue * (rate / 100);
         return {
           tierId: t.id,
           tierLabel: t.label,
@@ -836,12 +882,13 @@ export function calculateMonthEstimate({
         coreDeviceUnits: m.coreDeviceUnits,
         arBolttechPct: arBolttechMemberPct,
         contributionPct: totalSales > 0 ? (m.totalSales / totalSales) * 100 : 0,
-        estimatedIncentive: m.estimatedIncentive,
+        estimatedIncentive: totalEstIncentive,
         coreIncentive: m.coreIncentive,
         aksesorisIncentive: m.aksesorisIncentive,
-        bolttechIncentive: m.bolttechIncentive,
-        bolttechRevenue: m.bolttechRevenue,
-        bolttechUnits: m.bolttechUnits,
+        bolttechIncentive: netBolttechIncentive,
+        bolttechRevenue: netBolttechRevenue,
+        bolttechUnits: netBolttechUnits,
+        bolttechReturnUnits: m.bolttechReturnUnits,
         bolttechTierScenarios,
         dailySeries: staffDailySeries,
         dailySummary: {

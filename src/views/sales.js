@@ -14,9 +14,10 @@ import {
 export function filterTransactions(allMonthTransactions, filters) {
   const q = String(filters.search || '').trim().toLowerCase();
   return allMonthTransactions.filter((tx) => {
-    if (filters.status === 'eligible' && (tx.status !== 'valid' || tx.deleted || !tx.eligible)) return false;
-    if (filters.status === 'valid' && (tx.status !== 'valid' || tx.deleted)) return false;
-    if (filters.status === 'excluded' && tx.status === 'valid' && !tx.deleted) return false;
+    const isActiveRow = (tx.status === 'valid' || tx.isBolttechReturn) && !tx.deleted;
+    if (filters.status === 'eligible' && (!isActiveRow || !tx.eligible)) return false;
+    if (filters.status === 'valid' && !isActiveRow) return false;
+    if (filters.status === 'excluded' && isActiveRow) return false;
     if (filters.dateFrom && tx.date < filters.dateFrom) return false;
     if (filters.dateTo && tx.date > filters.dateTo) return false;
     if (filters.staff && tx.staffName !== filters.staff) return false;
@@ -34,9 +35,9 @@ export function renderSalesView({ estimate, config, uiState }) {
   const filters = uiState.salesFilters;
   const filtered = filterTransactions(estimate.allMonthTransactions, filters);
 
-  const validFiltered = filtered.filter((t) => t.status === 'valid' && !t.deleted);
-  const filteredSales = validFiltered.reduce((s, t) => s + t.resolvedAmount, 0);
-  const filteredUnits = validFiltered.reduce((s, t) => s + (Number(t.quantity) || 0), 0);
+  const activeFiltered = filtered.filter((t) => (t.status === 'valid' || t.isBolttechReturn) && !t.deleted);
+  const filteredSales = activeFiltered.reduce((s, t) => s + t.resolvedAmount, 0);
+  const filteredUnits = activeFiltered.reduce((s, t) => s + (Number(t.quantity) || 0), 0);
 
   const pageSize = uiState.salesPageSize || 25;
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -56,7 +57,8 @@ export function renderSalesView({ estimate, config, uiState }) {
 
   const rowsHtml = pageRows.length
     ? pageRows.map((tx) => {
-        const isExcluded = tx.status !== 'valid' || tx.deleted;
+        const isRet = Boolean(tx.isBolttechReturn);
+        const isExcluded = (tx.status !== 'valid' && !isRet) || tx.deleted;
         const isNonEligible = !isExcluded && !tx.eligible;
         const sourceBadge = tx.source === 'gsheets'
           ? (tx.isEdited ? '<span class="badge badge-warning">Sheets (Diedit)</span>' : '<span class="badge badge-neutral">Sheets</span>')
@@ -72,7 +74,7 @@ export function renderSalesView({ estimate, config, uiState }) {
             </td>
             <td>
               <div class="cell-primary">${escapeHtml(tx.staffName)}</div>
-              <div class="cell-sub">${sourceBadge}</div>
+              <div class="cell-sub">${sourceBadge}${isRet ? ' <span class="badge badge-warning">Retur Nett (RX)</span>' : ''}</div>
             </td>
             <td style="max-width:260px">
               <div class="cell-primary" style="overflow:hidden;text-overflow:ellipsis">${escapeHtml(tx.productName)}</div>
@@ -84,9 +86,9 @@ export function renderSalesView({ estimate, config, uiState }) {
             <td>
               <span class="badge badge-neutral">${escapeHtml(tx.salesTypeName || tx.salesTypeId)}</span>
             </td>
-            <td class="num tabular">${formatNumber(tx.quantity)}</td>
+            <td class="num tabular" style="${isRet ? 'color:var(--warning);font-weight:600;' : ''}">${formatNumber(tx.quantity)}</td>
             <td class="num tabular">
-              <div class="cell-primary">${formatIDR(tx.resolvedAmount)}</div>
+              <div class="cell-primary" style="${isRet ? 'color:var(--warning);font-weight:600;' : ''}">${formatIDR(tx.resolvedAmount)}</div>
               ${tx.source === 'gsheets' && tx.grossAmount !== tx.srpAmount
                 ? `<div class="cell-sub">${config.salesValueBasis === 'Gross' ? `SRP ${formatIDR(tx.srpAmount)}` : `Gross ${formatIDR(tx.grossAmount)}`}</div>`
                 : ''}
@@ -97,7 +99,7 @@ export function renderSalesView({ estimate, config, uiState }) {
                 : isNonEligible
                   ? `<span class="badge badge-neutral">Non-Insentif</span>`
                   : `
-                    <div class="cell-primary" style="color:var(--accent)">${formatIDR(tx.estimatedIncentive)}</div>
+                    <div class="cell-primary" style="color:${isRet ? 'var(--warning)' : 'var(--accent)'}">${formatIDR(tx.estimatedIncentive)}</div>
                     <div class="cell-sub">
                       <button class="formula-chip" data-action="show-formula" data-tx-id="${escapeHtml(tx.id)}" title="Lihat rincian rumus perhitungan">
                         ${escapeHtml(tx.trace?.rateDisplay || '-')} · Rumus
@@ -182,8 +184,8 @@ export function renderSalesView({ estimate, config, uiState }) {
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border-hairline);flex-wrap:wrap;">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
             <div class="segmented">
-              <button class="segmented-btn ${filters.status === 'eligible' ? 'active' : ''}" data-action="set-tx-status-filter" data-status="eligible">5 Kategori Insentif (${estimate.summary.eligibleTransactionCount})</button>
-              <button class="segmented-btn ${filters.status === 'valid' ? 'active' : ''}" data-action="set-tx-status-filter" data-status="valid">Semua Valid (${estimate.summary.validTransactionCount})</button>
+              <button class="segmented-btn ${filters.status === 'eligible' ? 'active' : ''}" data-action="set-tx-status-filter" data-status="eligible">5 Kategori Insentif (${estimate.summary.eligibleTransactionCount + (estimate.summary.bolttechReturnCount || 0)})</button>
+              <button class="segmented-btn ${filters.status === 'valid' ? 'active' : ''}" data-action="set-tx-status-filter" data-status="valid">Semua Valid (${estimate.summary.validTransactionCount + (estimate.summary.bolttechReturnCount || 0)})</button>
               <button class="segmented-btn ${filters.status === 'excluded' ? 'active' : ''}" data-action="set-tx-status-filter" data-status="excluded">Retur / Batal (${estimate.summary.excludedTransactionCount})</button>
             </div>
             <button class="btn btn-ghost btn-sm" data-action="reset-sales-filters">Reset Filter</button>

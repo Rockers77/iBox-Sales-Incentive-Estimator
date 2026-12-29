@@ -364,6 +364,7 @@ export function extractSheetBundle(payload) {
       srpAmount: item.srp,
       amount: null,
       discount: item.discount,
+      isReturn: item.isReturnOrCancelled,
       status: item.isReturnOrCancelled ? 'cancelled' : 'valid',
       notes: item.isReturnOrCancelled
         ? `Retur / Dibatalkan (${item.pos || 'RX'})`
