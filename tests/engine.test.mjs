@@ -148,37 +148,43 @@ test('Bolttech MtD is calculated by Nett (deducts RX returns from store MtD, tie
   });
 
   const txs = [
-    // Core devices for AR calculation (10 devices each -> 20 total)
-    { id: 'c1', date: '2026-12-05', staffName: 'Fidyah', productName: 'iPhone 16', category: 'iPhone', salesTypeId: 'reguler', quantity: 10, amount: 150_000_000, status: 'valid' },
-    { id: 'c2', date: '2026-12-05', staffName: 'Romin', productName: 'iPhone 16', category: 'iPhone', salesTypeId: 'reguler', quantity: 10, amount: 150_000_000, status: 'valid' },
-    // Bolttech positive sales = 92M (would be Tier 2 = 3% on Gross), minus 4M RX return => 88M Nett (Tier 1 = 1%)
-    { id: 'b1', date: '2026-12-10', staffName: 'Fidyah', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: 5, amount: 42_000_000, status: 'valid' },
-    { id: 'b2', date: '2026-12-12', staffName: 'Romin', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: 5, amount: 50_000_000, status: 'valid' },
-    { id: 'rx1', posNumber: 'RX0892612000006', date: '2026-12-21', staffName: 'Fidyah', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: -1, amount: -4_000_000, status: 'cancelled', isReturn: true },
+    // Core devices for AR calculation (10 devices each -> 20 total) — uses Gross
+    { id: 'c1', date: '2026-12-05', staffName: 'Fidyah', productName: 'iPhone 16', category: 'iPhone', salesTypeId: 'reguler', quantity: 10, grossAmount: 150_000_000, srpAmount: 166_500_000, status: 'valid' },
+    { id: 'c2', date: '2026-12-05', staffName: 'Romin', productName: 'iPhone 16', category: 'iPhone', salesTypeId: 'reguler', quantity: 10, grossAmount: 150_000_000, srpAmount: 166_500_000, status: 'valid' },
+    // Aksesoris stays Gross (10M Gross -> 1% = 100k, NOT 11.1M SRP)
+    { id: 'a1', date: '2026-12-06', staffName: 'Fidyah', productName: 'Case iPhone', category: 'Aksesoris', salesTypeId: 'reguler', quantity: 1, grossAmount: 10_000_000, srpAmount: 11_100_000, status: 'valid' },
+    // Bolttech uses Nett/SRP (42M + 54M = 96M SRP, minus 4M RX => 92M Nett -> Tier 2 = 3%), even though Gross is 82.88M
+    { id: 'b1', date: '2026-12-10', staffName: 'Fidyah', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: 5, grossAmount: 37_837_838, srpAmount: 42_000_000, status: 'valid' },
+    { id: 'b2', date: '2026-12-12', staffName: 'Romin', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: 5, grossAmount: 48_648_649, srpAmount: 54_000_000, status: 'valid' },
+    { id: 'rx1', posNumber: 'RX0892612000006', date: '2026-12-21', staffName: 'Fidyah', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: -1, grossAmount: -3_603_604, srpAmount: -4_000_000, status: 'cancelled', isReturn: true },
     // Manually deleted Bolttech RX must NOT deduct
-    { id: 'rx_del', posNumber: 'RX0892612000099', date: '2026-12-22', staffName: 'Romin', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: -1, amount: -4_000_000, status: 'cancelled', isReturn: true, deleted: true }
+    { id: 'rx_del', posNumber: 'RX0892612000099', date: '2026-12-22', staffName: 'Romin', productName: 'Tecprotec', category: 'Bolttech', salesTypeId: 'reguler', quantity: -1, grossAmount: -3_603_604, srpAmount: -4_000_000, status: 'cancelled', isReturn: true, deleted: true }
   ];
 
   const est = calculateMonthEstimate({ monthKey: '2026-12', transactions: txs, config });
-  assert.equal(est.summary.bolttechGrossSales, 92_000_000);
+  // Store Overall totalSales stays Gross (150M + 150M + 10M + 37,837,838 + 48,648,649 = 396,486,487)
+  assert.equal(est.summary.totalSales, 396_486_487);
+  // Bolttech Store MtD uses Nett/SRP minus RX (96M - 4M = 92M -> Tier 2 = 3%)
+  assert.equal(est.summary.bolttechGrossSales, 96_000_000);
   assert.equal(est.summary.bolttechReturnSales, -4_000_000);
   assert.equal(est.summary.bolttechReturnCount, 1);
-  assert.equal(est.summary.bolttechStoreSales, 88_000_000);
+  assert.equal(est.summary.bolttechStoreSales, 92_000_000);
   assert.equal(est.summary.bolttechStoreUnits, 9);
-  assert.equal(est.summary.bolttechAchievementPct, 88);
-  assert.equal(est.summary.activeBolttechRate, 1); // Nett 88% stays in 0-89.9% tier (1%), not Gross 92% (3%)
+  assert.equal(est.summary.bolttechAchievementPct, 92);
+  assert.equal(est.summary.activeBolttechRate, 3); // Nett/SRP 92% enters 90-99.9% tier (3%)
   assert.equal(est.summary.arBolttechPct, 45); // 9 Nett Bolttech / 20 Core devices = 45%
 
   const fidyah = est.teamSummary.find((m) => m.staffName === 'Fidyah');
   const romin = est.teamSummary.find((m) => m.staffName === 'Romin');
-  assert.equal(fidyah.bolttechRevenue, 38_000_000);
+  assert.equal(fidyah.aksesorisIncentive, 100_000); // Aksesoris stayed Gross (10M * 1%)
+  assert.equal(fidyah.bolttechRevenue, 38_000_000); // 42M - 4M SRP
   assert.equal(fidyah.bolttechUnits, 4);
   assert.equal(fidyah.bolttechReturnUnits, 1);
   assert.equal(fidyah.arBolttechPct, 40); // 4 / 10
-  assert.equal(fidyah.bolttechIncentive, 380_000); // 38M * 1%
-  assert.equal(romin.bolttechRevenue, 50_000_000); // deleted RX did not deduct
+  assert.equal(fidyah.bolttechIncentive, 1_140_000); // 38M * 3%
+  assert.equal(romin.bolttechRevenue, 54_000_000); // deleted RX did not deduct
   assert.equal(romin.bolttechUnits, 5);
-  assert.equal(romin.bolttechIncentive, 500_000);
+  assert.equal(romin.bolttechIncentive, 1_620_000); // 54M * 3%
 });
 
 test('Real Dashboard 2 sheets.json resolves 5 staff photos, Bolttech Nett MtD, and computes Dec 2026 accurately', () => {

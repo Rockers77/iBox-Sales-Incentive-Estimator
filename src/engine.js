@@ -376,11 +376,13 @@ export function calculateMonthEstimate({
   const excludedRows = [];
 
   for (const tx of monthTransactions) {
-    const resolvedAmount = getTransactionSalesAmount(tx, salesValueBasis);
+    const storeAmount = getTransactionSalesAmount(tx, salesValueBasis);
     const qty = Number(tx.quantity) || 0;
     const isManuallyDeleted = tx.deleted === true || tx.status === 'deleted';
     const matchedRule = isManuallyDeleted ? null : matchProductRule(tx, products);
     const isBolttech = matchedRule?.id === 'prod_bolttech' || String(tx.category || '').toLowerCase() === 'bolttech';
+    // Bolttech MtD uses Nett (SRP / consumer price incl. PPN, minus RX returns); all other products & Store Overall stay Gross
+    const resolvedAmount = isBolttech ? getTransactionSalesAmount(tx, 'SRP') : storeAmount;
     const isNegativeOrReturn =
       tx.isReturn === true ||
       String(tx.posNumber || '').toUpperCase().startsWith('RX') ||
@@ -388,22 +390,23 @@ export function calculateMonthEstimate({
       resolvedAmount < 0;
 
     if (isManuallyDeleted) {
-      excludedRows.push({ ...tx, resolvedAmount, eligible: false, estimatedIncentive: 0, trace: null });
+      excludedRows.push({ ...tx, storeAmount, resolvedAmount, eligible: false, estimatedIncentive: 0, trace: null });
     } else if (isBolttech && isNegativeOrReturn && qty !== 0) {
-      // Bolttech MtD is calculated BY NETT: RX returns deduct from Bolttech MtD, units, AR, and incentive
+      // Bolttech MtD is calculated BY NETT (SRP minus RX returns)
       const netQty = qty > 0 ? -qty : qty;
       const netAmt = resolvedAmount > 0 ? -resolvedAmount : resolvedAmount;
       bolttechReturnRows.push({
         ...tx,
+        storeAmount,
         resolvedAmount: netAmt,
         quantity: netQty,
         matchedRule,
         isBolttechReturn: true
       });
-    } else if (tx.status === 'cancelled' || qty <= 0 || resolvedAmount < 0) {
-      excludedRows.push({ ...tx, resolvedAmount, eligible: false, estimatedIncentive: 0, trace: null });
+    } else if (tx.status === 'cancelled' || qty <= 0 || storeAmount < 0) {
+      excludedRows.push({ ...tx, storeAmount, resolvedAmount, eligible: false, estimatedIncentive: 0, trace: null });
     } else {
-      validRows.push({ ...tx, resolvedAmount, quantity: qty, matchedRule, isBolttechReturn: false });
+      validRows.push({ ...tx, storeAmount, resolvedAmount, quantity: qty, matchedRule, isBolttechReturn: false });
     }
   }
 
@@ -413,8 +416,8 @@ export function calculateMonthEstimate({
   const remainingDays = Math.max(0, daysInMonth - daysElapsed);
   const runRateFactor = daysElapsed > 0 ? daysInMonth / daysElapsed : 1;
 
-  // 4. Store Overall & Bolttech Nett MtD + Estimate + AR Bolttech
-  const totalSales = validRows.reduce((acc, tx) => acc + tx.resolvedAmount, 0);
+  // 4. Store Overall (Gross) & Bolttech Nett (SRP after RX) MtD + Estimate + AR Bolttech
+  const totalSales = validRows.reduce((acc, tx) => acc + tx.storeAmount, 0);
   const totalUnitsSold = validRows.reduce((acc, tx) => acc + tx.quantity, 0);
   const achievementPct = storeTarget > 0 ? (totalSales / storeTarget) * 100 : 0;
   const storeEstimateClosing = totalSales * runRateFactor;
@@ -572,7 +575,7 @@ export function calculateMonthEstimate({
     const bucket = dailyMap.get(tx.date);
     if (bucket) {
       if (!tx.isBolttechReturn) {
-        bucket.sales += tx.resolvedAmount;
+        bucket.sales += tx.storeAmount;
         bucket.transactions += 1;
         bucket.units += tx.quantity;
       }
@@ -686,7 +689,7 @@ export function calculateMonthEstimate({
     }
     const m = teamMap.get(name);
     if (!tx.isBolttechReturn) {
-      m.totalSales += tx.resolvedAmount;
+      m.totalSales += tx.storeAmount;
       m.transactionCount += 1;
       m.unitsSold += tx.quantity;
     }
@@ -694,7 +697,7 @@ export function calculateMonthEstimate({
 
     const dBucket = m.dailyMap.get(tx.date);
     if (dBucket && !tx.isBolttechReturn) {
-      dBucket.actualSales += tx.resolvedAmount;
+      dBucket.actualSales += tx.storeAmount;
       dBucket.transactions += 1;
       dBucket.units += tx.quantity;
     }

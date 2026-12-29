@@ -90,7 +90,7 @@ export function renderSalesView({ estimate, config, uiState }) {
             <td class="num tabular">
               <div class="cell-primary" style="${isRet ? 'color:var(--warning);font-weight:600;' : ''}">${formatIDR(tx.resolvedAmount)}</div>
               ${tx.source === 'gsheets' && tx.grossAmount !== tx.srpAmount
-                ? `<div class="cell-sub">${config.salesValueBasis === 'Gross' ? `SRP ${formatIDR(tx.srpAmount)}` : `Gross ${formatIDR(tx.grossAmount)}`}</div>`
+                ? `<div class="cell-sub">${tx.category === 'Bolttech' || config.salesValueBasis !== 'Gross' ? `Gross ${formatIDR(tx.grossAmount)}` : `SRP ${formatIDR(tx.srpAmount)}`}</div>`
                 : ''}
             </td>
             <td class="num tabular">

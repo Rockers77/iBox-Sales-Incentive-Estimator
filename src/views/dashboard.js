@@ -139,7 +139,7 @@ export function renderDashboardView({ estimate, config, sheetMeta }) {
             Nilai insentif ditampilkan per masing-masing staff berdasarkan 5 kategori aktif (Core per unit, Aksesoris 1%, Bolttech mengikuti tier toko) dan <strong>bukan nilai final pembayaran</strong>.
           </span>
         </div>
-        <span class="badge badge-neutral">Bolttech: Nett (setelah RX) · Store: ${escapeHtml(config.salesValueBasis || 'Gross')}</span>
+        <span class="badge badge-neutral">Bolttech: Nett / SRP (setelah RX) · Lainnya: ${escapeHtml(config.salesValueBasis || 'Gross')}</span>
       </div>
 
       ${validationBanner}
